@@ -37,7 +37,7 @@ export async function createMatch(settings: Settings): Promise<Match> {
       teams: [],
       deck: { remaining: [], usedTrackIds: [] },
       currentTurn: null,
-      winnerTeamId: null,
+      winnerTeamIds: [],
       createdAt: now,
       updatedAt: now,
     };

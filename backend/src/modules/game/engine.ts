@@ -59,8 +59,8 @@ function draw(m: Match): TurnTrack | null {
 
 function gameOverByScore(m: Match) {
   m.status = "GAME_OVER";
-  const best = [...m.teams].sort((a, b) => b.score - a.score)[0];
-  m.winnerTeamId = best?.teamId ?? null;
+  const top = Math.max(...m.teams.map((t) => t.score));
+  m.winnerTeamIds = m.teams.filter((t) => t.score === top).map((t) => t.teamId);
 }
 
 function startTurn(m: Match, teamIndex: number, turnNumber: number) {
@@ -239,7 +239,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
       const winner = m.teams.find((t) => t.timeline.length >= m.settings.targetTimelineLength);
       if (winner) {
         m.status = "GAME_OVER";
-        m.winnerTeamId = winner.teamId;
+        m.winnerTeamIds = [winner.teamId];
         return { ok: true, match: m };
       }
       startTurn(m, (turn.activeTeamIndex + 1) % m.teams.length, turn.turnNumber + 1);

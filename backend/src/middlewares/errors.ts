@@ -13,7 +13,8 @@ export class AppError extends Error {
   }
 }
 
-export function registerErrorHandler(app: FastifyInstance) {
+/** `degraded()` = alguna dependencia caída (p. ej. Redis): los errores inesperados se reportan como 503 legible. */
+export function registerErrorHandler(app: FastifyInstance, degraded: () => boolean = () => false) {
   app.setErrorHandler((err: FastifyError | Error, req, reply) => {
     if (err instanceof AppError) {
       if (err.status >= 500) req.log.error({ code: err.code, cause: err.cause }, err.message);
@@ -28,6 +29,11 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.status(status).send({ error: { code: "BAD_REQUEST", message: "Solicitud inválida" } });
     }
     req.log.error(err);
+    if (degraded()) {
+      return reply
+        .status(503)
+        .send({ error: { code: "SERVICE_UNAVAILABLE", message: "Servicio temporalmente no disponible, intenta en unos segundos" } });
+    }
     return reply.status(500).send({ error: { code: "INTERNAL", message: "Error interno" } });
   });
 }

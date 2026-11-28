@@ -5,8 +5,9 @@
 import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DefaultEventsMap, Server, Socket } from "socket.io";
 import { redis } from "../../config/db.js";
+import { env } from "../../config/env.js";
 import { AppError as GameError } from "../../middlewares/errors.js";
-import { assertRateLimit } from "../../middlewares/rateLimit.js";
+import { hitLimit } from "../../middlewares/rateLimit.js";
 import { getPlayableTracks } from "../music/playlistService.js";
 import { payloads, type ClientEvent, type Match, type TurnTrack } from "./contract.js";
 import { apply, type Action } from "./engine.js";
@@ -42,6 +43,22 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
 }
 
 const timers = new Map<string, NodeJS.Timeout>();
+
+/** IP real del cliente. Con TRUST_PROXY se usa la última entrada de X-Forwarded-For (la que agrega nuestro proxy). */
+function clientIp(socket: GameSocket): string {
+  const fwd = socket.handshake.headers["x-forwarded-for"];
+  if (env.TRUST_PROXY && typeof fwd === "string") return fwd.split(",").at(-1)!.trim();
+  return socket.handshake.address;
+}
+
+/** Rate limit fail-open: si Redis cae, la partida sigue; el límite protege de abuso, no debe tumbar el juego. */
+async function limit(key: string, max: number, windowSec: number) {
+  const limited = await hitLimit(redis, key, max, windowSec).catch((err: unknown) => {
+    console.warn("[ratelimit] Redis no disponible; se permite el evento:", err instanceof Error ? err.message : err);
+    return false;
+  });
+  if (limited) throw new GameError("RATE_LIMITED", "Demasiadas acciones, espera unos segundos", 429);
+}
 
 export function createGameServer(io: Server) {
   let closing = false;
@@ -112,7 +129,11 @@ export function createGameServer(io: Server) {
 
   /** Une el socket a sus salas y expulsa a la sesión anterior del mismo rol (una sola pestaña activa). */
   function bind(socket: GameSocket, roomCode: string, role: "host" | "team", previousSocketId: string | null, teamId?: string) {
-    if (previousSocketId && previousSocketId !== socket.id) io.in(previousSocketId).disconnectSockets(true);
+    if (previousSocketId && previousSocketId !== socket.id) {
+      // Avisar antes de cortar: el cliente viejo no debe re-unirse (si no, dos pestañas se expulsan en bucle).
+      io.to(previousSocketId).emit("room:error", { code: "SESSION_REPLACED", message: "Abriste la partida en otro dispositivo" });
+      io.in(previousSocketId).disconnectSockets(true);
+    }
     for (const r of socket.rooms) if (r !== socket.id) void socket.leave(r);
     socket.data = { roomCode, role, ...(teamId ? { teamId } : {}) };
     void socket.join([roomCode, role === "host" ? hostRoom(roomCode) : teamRoom(roomCode, teamId!)]);
@@ -123,9 +144,15 @@ export function createGameServer(io: Server) {
     if (!parsed.success) throw new GameError("INVALID_INPUT", "Datos inválidos");
     const p = parsed.data as Record<string, unknown> & { roomCode: string };
     const { roomCode } = p;
-    // Freno a escaneo de códigos de sala y a spam de eventos (cada evento escribe en Mongo y hace broadcast).
-    if (event.startsWith("room:join")) await assertRateLimit(redis, `ratelimit:join:${socket.handshake.address}`, 20, 60);
-    else await assertRateLimit(redis, `ratelimit:socket:${socket.id}`, 40, 10);
+    // Spam de eventos: cada uno escribe en Mongo y hace broadcast.
+    if (!event.startsWith("room:join")) {
+      await limit(`ratelimit:socket:${socket.id}`, 40, 10);
+      // Tope por IP (holgado para un grupo en el mismo Wi-Fi): reconectar no reinicia el contador.
+      await limit(`ratelimit:events:${clientIp(socket)}`, 300, 10);
+    }
+    // Escaneo de salas/tokens: solo cuentan joins nuevos o fallidos; reconectar con token válido es gratis
+    // (varios teléfonos en el mismo Wi-Fi comparten IP y reconectan cada vez que se bloquea la pantalla).
+    const joinLimit = () => limit(`ratelimit:join:${clientIp(socket)}`, 20, 60);
 
     if (event === "room:join_host") {
       const hostToken = p.hostToken as string;
@@ -134,6 +161,9 @@ export function createGameServer(io: Server) {
         if (!sameToken(m.hostToken, hostToken)) throw new GameError("UNAUTHORIZED", "Token de host inválido");
         previous = m.hostSocketId;
         return { type: "SET_HOST_SOCKET", socketId: socket.id };
+      }).catch(async (err: unknown) => {
+        await joinLimit();
+        throw err;
       });
       bind(socket, roomCode, "host", previous);
       // Emitir tras unirse a la sala: el broadcast de mutate pudo llegar antes del join.
@@ -145,8 +175,11 @@ export function createGameServer(io: Server) {
     if (event === "room:join_team") {
       const { teamName, reconnectToken } = p as { teamName?: string; reconnectToken?: string };
       const current = await findMatch(roomCode);
+      const existing = reconnectToken ? current?.teams.find((t) => sameToken(t.reconnectToken, reconnectToken)) : undefined;
+      if (!existing) await joinLimit();
       if (!current) throw new GameError("ROOM_NOT_FOUND", "La sala no existe");
-      const existing = reconnectToken ? current.teams.find((t) => sameToken(t.reconnectToken, reconnectToken)) : undefined;
+      // Token desconocido (equipo expulsado o sala recreada): el cliente debe borrar su sesión guardada.
+      if (reconnectToken && !existing) throw new GameError("INVALID_TOKEN", "Tu sesión ya no es válida; únete de nuevo");
       if (!existing && !teamName) throw new GameError("INVALID_INPUT", "Escribe el nombre de tu equipo");
       const teamId = existing?.teamId ?? randomUUID();
       const token = existing?.reconnectToken ?? randomUUID();
@@ -210,8 +243,9 @@ export function createGameServer(io: Server) {
         handle(socket, event, raw, ack).catch((err: unknown) => {
           const e = err instanceof GameError ? err : new GameError("INTERNAL", "Error interno del servidor");
           if (!(err instanceof GameError)) console.error(`[socket ${event}]`, err);
-          socket.emit("room:error", { code: e.code, message: e.message });
-          ack?.({ ok: false, code: e.code, message: e.message });
+          // Un solo canal por error: el ack si el cliente lo pidió (emitWithAck); si no, room:error.
+          if (ack) ack({ ok: false, code: e.code, message: e.message });
+          else socket.emit("room:error", { code: e.code, message: e.message });
         });
       });
     }
@@ -232,8 +266,12 @@ export function createGameServer(io: Server) {
   });
 
   return {
-    /** Al arrancar: re-arma timers de partidas que quedaron en TURN_GUESSING_TIMER. */
-    async rearmTimers() {
+    /**
+     * Al arrancar: nadie está conectado todavía (el apagado no escribe desconexiones) y se re-arman
+     * los timers de partidas que quedaron en TURN_GUESSING_TIMER.
+     */
+    async recover() {
+      await matches().updateMany({}, { $set: { hostSocketId: null, "teams.$[].socketId": null } });
       for await (const m of matches().find({ status: "TURN_GUESSING_TIMER" }, { projection: { _id: 0 } })) syncTimer(m);
     },
     /** Detiene timers y espera las mutaciones en curso antes de cerrar las bases. */

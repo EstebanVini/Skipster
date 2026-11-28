@@ -22,7 +22,7 @@ export function lobby(settings: Partial<Match["settings"]> = {}): Match {
     teams: [],
     deck: { remaining: [], usedTrackIds: [] },
     currentTurn: null,
-    winnerTeamId: null,
+    winnerTeamIds: [],
     createdAt: now,
     updatedAt: now,
   };

@@ -1,7 +1,7 @@
 import { prisma, redis } from "../../config/db.js";
 import { env } from "../../config/env.js";
-import { assertRateLimit } from "../../middlewares/rateLimit.js";
-import { lookupMetadata, mapLimit, type Metadata } from "./enrich.js";
+import { assertRateLimit, hitLimit } from "../../middlewares/rateLimit.js";
+import { lookupMetadata, mapLimit, type Metadata, type Provider } from "./enrich.js";
 import { fetchPlaylist } from "./workerClient.js";
 
 export interface PlaylistSummary {
@@ -23,14 +23,21 @@ async function summarize(id: string): Promise<PlaylistSummary | null> {
   return { id, name: pl.name, owner: pl.owner, totalTracks: pl.trackCount, playableTracks };
 }
 
-async function enrichCached(spotifyId: string, title: string, artist: string): Promise<Metadata> {
+/**
+ * Cupo global (todas las importaciones juntas) por debajo de los límites públicos:
+ * iTunes ~20 req/min por IP; Deezer 50 req/5 s (cada búsqueda en Deezer son 2 requests).
+ */
+const PROVIDER_QUOTA: Record<Provider, [max: number, windowSec: number]> = { itunes: [18, 60], deezer: [20, 5] };
+const allowProvider = async (p: Provider) => !(await hitLimit(redis, `ratelimit:provider:${p}`, ...PROVIDER_QUOTA[p]));
+
+async function enrichCached(spotifyId: string, title: string, artist: string): Promise<{ meta: Metadata; transient: boolean }> {
   const key = `track:enrich:${spotifyId}`;
   const cached = await redis.get(key);
-  if (cached) return JSON.parse(cached) as Metadata;
-  const { meta, transient } = await lookupMetadata(title, artist);
+  if (cached) return { meta: JSON.parse(cached) as Metadata, transient: false };
+  const result = await lookupMetadata(title, artist, fetch, allowProvider);
   // Un "none" por límite de proveedor no se cachea: se reintenta en la próxima sincronización.
-  if (!transient) await redis.set(key, JSON.stringify(meta), "EX", ENRICH_TTL_S);
-  return meta;
+  if (!result.transient) await redis.set(key, JSON.stringify(result.meta), "EX", ENRICH_TTL_S);
+  return result;
 }
 
 /** Caché por niveles: Redis → PostgreSQL (<24 h) → Worker + enriquecimiento. */
@@ -48,8 +55,8 @@ export async function importPlaylist(id: string, clientIp: string): Promise<Play
     }
   }
 
-  // Solo las importaciones que llegan al Worker cuentan para el límite.
-  await assertRateLimit(redis, `ratelimit:import:${clientIp}`, 5, 60);
+  // Solo las importaciones que llegan al Worker cuentan. 20/min por IP: un grupo entero en el mismo Wi-Fi comparte IP.
+  await assertRateLimit(redis, `ratelimit:import:${clientIp}`, 20, 60);
   const playlist = await fetchPlaylist(id, { url: env.SPOTIFY_WORKER_URL, secret: env.SPOTIFY_WORKER_SECRET });
 
   const known = await prisma.track.findMany({
@@ -60,14 +67,17 @@ export async function importPlaylist(id: string, clientIp: string): Promise<Play
   const pending = playlist.tracks.filter((t) => !knownIds.has(t.spotifyId));
   const enriched = await mapLimit(pending, ENRICH_CONCURRENCY, async (t) => ({
     t,
-    meta: await enrichCached(t.spotifyId, t.title, t.artist),
+    ...(await enrichCached(t.spotifyId, t.title, t.artist)),
   }));
+  // Si algún proveedor estaba saturado, la sincronización queda "vieja" para reintentar en la próxima importación.
+  const incomplete = enriched.some((e) => e.transient);
+  const syncedAt = incomplete ? new Date(0) : new Date();
 
   await prisma.$transaction([
     prisma.playlist.upsert({
       where: { id },
-      create: { id, name: playlist.name, owner: playlist.owner, trackCount: playlist.tracks.length },
-      update: { name: playlist.name, owner: playlist.owner, trackCount: playlist.tracks.length, lastSyncedAt: new Date() },
+      create: { id, name: playlist.name, owner: playlist.owner, trackCount: playlist.tracks.length, lastSyncedAt: syncedAt },
+      update: { name: playlist.name, owner: playlist.owner, trackCount: playlist.tracks.length, lastSyncedAt: syncedAt },
     }),
     ...enriched.map(({ t, meta }) => {
       const data = {
@@ -91,7 +101,7 @@ export async function importPlaylist(id: string, clientIp: string): Promise<Play
   ]);
 
   const summary = (await summarize(id))!;
-  await redis.set(cacheKey, JSON.stringify(summary), "EX", DAY_S);
+  if (!incomplete) await redis.set(cacheKey, JSON.stringify(summary), "EX", DAY_S);
   return summary;
 }
 

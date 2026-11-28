@@ -25,7 +25,7 @@ function base(m: Match) {
     status: m.status,
     settings: { ...m.settings },
     deckRemaining: m.deck.remaining.length,
-    winnerTeamId: m.winnerTeamId,
+    winnerTeamIds: [...m.winnerTeamIds],
     serverNow: Date.now(),
   };
 }

@@ -11,6 +11,8 @@ const schema = z.object({
   SPOTIFY_WORKER_SECRET: z.string().min(16),
   /** IP/CIDR del proxy de confianza (p. ej. "127.0.0.1" o "10.0.0.0/8"). Vacío = sin proxy. Nunca "true". */
   TRUST_PROXY: z.string().optional(),
+  /** Carpeta con el build de Flutter Web (`flutter build web`). Si no se define, solo se sirve la API. */
+  STATIC_DIR: z.string().optional(),
 });
 
 function load() {

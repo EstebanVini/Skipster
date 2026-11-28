@@ -115,12 +115,26 @@ async function fromDeezer(title: string, artist: string, fetchFn: typeof fetch):
   return { album: hit.album.title, releaseYear, coverUrl: hit.album.cover_xl ?? null, source: "deezer" };
 }
 
-/** iTunes primero; Deezer si no hay coincidencia, falta el año o iTunes limita. */
-export async function lookupMetadata(rawTitle: string, rawArtist: string, fetchFn: typeof fetch = fetch): Promise<LookupResult> {
+export type Provider = "itunes" | "deezer";
+
+/**
+ * iTunes primero; Deezer si no hay coincidencia, falta el año o iTunes limita.
+ * `allow` es un cupo global por proveedor: si dice que no, se salta ese proveedor (cuenta como transitorio).
+ */
+export async function lookupMetadata(
+  rawTitle: string,
+  rawArtist: string,
+  fetchFn: typeof fetch = fetch,
+  allow: (p: Provider) => Promise<boolean> = async () => true,
+): Promise<LookupResult> {
   const title = cleanTitle(rawTitle);
   const artist = mainArtist(rawArtist);
   let transient = false;
-  for (const provider of [fromItunes, fromDeezer]) {
+  for (const [name, provider] of [["itunes", fromItunes], ["deezer", fromDeezer]] as const) {
+    if (!(await allow(name))) {
+      transient = true;
+      continue;
+    }
     try {
       const meta = await provider(title, artist, fetchFn);
       if (meta) return { meta, transient: false };

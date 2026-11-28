@@ -150,7 +150,7 @@ test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaj
   m = must(m, { type: "GRADE_TURN", grade: "NO" });
   m = must(m, { type: "NEXT_TURN" });
   assert.equal(m.status, "GAME_OVER");
-  assert.equal(m.winnerTeamId, "A");
+  assert.deepEqual(m.winnerTeamIds, ["A"]);
 
   let n = started([], track("song", 1995));
   n = must(n, { type: "EMBED_CLOSED" });
@@ -158,7 +158,17 @@ test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaj
   n = must(n, { type: "GRADE_TURN", grade: "NO" });
   n = must(n, { type: "NEXT_TURN" });
   assert.equal(n.status, "GAME_OVER");
-  assert.equal(n.winnerTeamId, "A");
+  assert.deepEqual(n.winnerTeamIds, ["A"]);
+});
+
+test("mazo agotado con empate → varios ganadores", () => {
+  let m = started([], track("song", 1995));
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 }); // 1995 después de 2000: incorrecto, 0 pts
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "NEXT_TURN" });
+  assert.equal(m.status, "GAME_OVER");
+  assert.deepEqual(m.winnerTeamIds, ["A", "B"]);
 });
 
 test("apply no muta el estado de entrada", () => {

@@ -2,25 +2,27 @@
  * Contrato congelado (B2.0) entre backend y Flutter. Fuente: maestro §6.2 y §7.2.
  * Diferencias con el maestro, a propósito:
  *  - `deck.remaining` guarda la canción completa (no solo el id) para que el motor sea puro.
- *  - `room:join_host` / `room:join_team` responden por *ack* con `{ ok, teamId?, reconnectToken? }`.
+ *  - Todos los eventos responden por *ack*: `{ ok: true, teamId?, reconnectToken? }` o `{ ok: false, code, message }`.
+ *    El cliente debe usar `emitWithAck`; `room:error` queda para avisos no solicitados
+ *    (`KICKED`, `SESSION_REPLACED`) y para eventos emitidos sin ack.
+ *  - `room:join_team` con un `reconnectToken` desconocido falla con `INVALID_TOKEN` (borrar la sesión guardada).
  *  - Los estados incluyen `serverNow` (ms) para que el cliente corrija el desfase de reloj del timer.
  *  - Settings extra: `initialCards` (cartas iniciales por equipo) y `bonusOnPartial`.
  *  - `timerEndsAt` y `serverNow` salen como epoch en milisegundos.
+ *  - `winnerTeamIds: string[]` en lugar de `winnerTeamId` para representar empates.
  *  - Evento extra `host:kick_team { roomCode, teamId }` (solo en LOBBY) para sacar equipos intrusos.
  */
 import { z } from "zod";
 
-export const STATUSES = [
-  "LOBBY",
-  "TURN_AUDIO_PLAYBACK",
-  "TURN_GUESSING_TIMER",
-  "HOST_GRADING",
-  "BONUS_DECISION",
-  "HOST_BONUS_GRADING",
-  "TURN_SUMMARY",
-  "GAME_OVER",
-] as const;
-export type Status = (typeof STATUSES)[number];
+export type Status =
+  | "LOBBY"
+  | "TURN_AUDIO_PLAYBACK"
+  | "TURN_GUESSING_TIMER"
+  | "HOST_GRADING"
+  | "BONUS_DECISION"
+  | "HOST_BONUS_GRADING"
+  | "TURN_SUMMARY"
+  | "GAME_OVER";
 export type Grade = "YES" | "PARTIAL" | "NO";
 
 export const settingsObject = z.object({
@@ -96,7 +98,8 @@ export interface Match {
   teams: Team[];
   deck: { remaining: TurnTrack[]; usedTrackIds: string[] };
   currentTurn: Turn | null;
-  winnerTeamId: string | null;
+  /** Varios ids = empate (mazo agotado con puntajes iguales). */
+  winnerTeamIds: string[];
   createdAt: Date;
   updatedAt: Date;
 }

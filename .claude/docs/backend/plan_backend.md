@@ -2,8 +2,8 @@
 
 > Stack: Node ≥20.12 + TypeScript (`strict`) + Fastify + Socket.IO + Prisma (PostgreSQL 16) + driver `mongodb` (MongoDB 7) + ioredis (Redis 7) + Zod.
 >
-> **Estado:** Fases 0, 1 y 2 implementadas y probadas (24 tests unitarios + 5 de integración). Fase 5 pendiente (requiere el build de Flutter).
-> Desviaciones respecto a este plan, a propósito: driver `mongodb` en lugar de Mongoose (el motor ya valida; Mongoose no aportaba nada); rate limit propio en Redis (`middlewares/rateLimit.ts`) en lugar de `@fastify/rate-limit`, para contar solo importaciones que llegan al Worker; timers dentro de `socket.ts`; evento extra `host:kick_team`. Ver `src/modules/game/contract.ts`.
+> **Estado:** Fases 0, 1, 2 y 5 (parte backend) implementadas y probadas: 26 tests unitarios + 6 de integración, imagen de producción verificada (`docker-compose.prod.yml`), pentest local sin hallazgos críticos/altos. Pendiente: servir el build real de Flutter (montar `frontend/build/web` y definir `STATIC_DIR`).
+> Desviaciones respecto a este plan, a propósito: driver `mongodb` en lugar de Mongoose (el motor ya valida; Mongoose no aportaba nada); rate limit propio en Redis (`middlewares/rateLimit.ts`) en lugar de `@fastify/rate-limit`, para contar solo importaciones que llegan al Worker; timers dentro de `socket.ts`; evento extra `host:kick_team`; `winnerTeamIds[]` para empates; todos los eventos responden por ack; cupo global por proveedor (iTunes 18/min, Deezer 20/5 s). Ver `src/modules/game/contract.ts`.
 > Referencias: [maestro](../prompt_maestro_de_contexto_skipster.md) · [plan general](../plan_general.md).
 > Cada tarea indica **agente que construye**, **agentes que revisan**, **skills**, **archivos** y **cuándo está hecha**. Al cerrar cada fase aplica el gate de §5 del plan general.
 

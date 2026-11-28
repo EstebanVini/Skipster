@@ -84,6 +84,18 @@ test("cuerpo ilegible o formato inesperado → transient (no se cachea un falso 
   assert.equal(r.transient, true);
 });
 
+test("cupo global agotado: se salta el proveedor sin llamarlo y el resultado es transitorio", async () => {
+  const { fn, calls } = fakeFetch({
+    "https://api.deezer.com/search": () => json({ data: [{ artist: { name: "X" }, album: { id: 1, title: "Al" } }] }),
+    "https://api.deezer.com/album/1": () => json({ release_date: "1999-01-01" }),
+  });
+  const r = await lookupMetadata("Song", "X", fn, async (p) => p !== "itunes");
+  assert.equal(r.meta.source, "deezer");
+  assert.ok(calls.every((c) => !c.includes("itunes")));
+  const none = await lookupMetadata("Song", "X", fn, async () => false);
+  assert.deepEqual([none.meta.source, none.transient], ["none", true]);
+});
+
 test("mapLimit respeta el límite de concurrencia y el orden", async () => {
   let active = 0;
   let peak = 0;

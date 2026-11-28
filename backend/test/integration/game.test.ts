@@ -154,10 +154,13 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
   assert.equal(bonus.currentTurn!.track, null);
 
   // Reconexión con token a mitad del turno: recupera su sesión y el socket viejo queda fuera.
+  const replaced = new Promise<{ code: string }>((r) => active.s.once("room:error", r));
   const again = await client();
   const againState = track<TeamView>(again, "room:state_team");
   const re = await ack(again, "room:join_team", { roomCode, reconnectToken: active.token });
   assert.equal(re.teamId, active.teamId);
+  assert.equal((await replaced).code, "SESSION_REPLACED");
+  assert.equal((await ack(again, "room:join_team", { roomCode, reconnectToken: crypto.randomUUID(), teamName: "x" })).code, "INVALID_TOKEN");
   assert.equal((await againState.until((v) => v.status === "BONUS_DECISION")).myTeamId, active.teamId);
   await ack(again, "team:bonus_decision", { roomCode, attemptBonus: true });
   await ack(host, "host:grade_bonus", { roomCode, approved: true });
@@ -168,7 +171,7 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
 
   await ack(host, "host:next_turn", { roomCode });
   const over = await idle.state.until((v) => v.status === "GAME_OVER");
-  assert.equal(over.winnerTeamId, active.teamId);
+  assert.deepEqual(over.winnerTeamIds, [active.teamId]);
   assert.deepEqual([...red.leaks, ...blue.leaks], []);
 });
 
@@ -220,7 +223,7 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia HOST_GRADING", 
       },
     },
   );
-  await built.game.rearmTimers();
+  await built.game.recover();
   await new Promise((r) => setTimeout(r, 800));
   assert.equal((await findMatch(roomCode))?.status, "HOST_GRADING");
 });
