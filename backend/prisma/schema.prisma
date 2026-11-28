@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Playlist {
+  id           String          @id @db.VarChar(64)
+  name         String          @db.VarChar(255)
+  owner        String?         @db.VarChar(255)
+  trackCount   Int             @default(0) @map("track_count")
+  lastSyncedAt DateTime        @default(now()) @map("last_synced_at")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  tracks       PlaylistTrack[]
+
+  @@map("playlists")
+}
+
+model Track {
+  spotifyId        String          @id @map("spotify_id") @db.VarChar(64)
+  title            String          @db.VarChar(255)
+  artist           String          @db.VarChar(255)
+  album            String?         @db.VarChar(255)
+  releaseYear      Int?            @map("release_year")
+  durationMs       Int?            @map("duration_ms")
+  spotifyUrl       String?         @map("spotify_url")
+  coverUrl         String?         @map("cover_url")
+  enrichmentSource String?         @map("enrichment_source") @db.VarChar(32)
+  isPlayable       Boolean         @default(false) @map("is_playable")
+  updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at")
+  playlists        PlaylistTrack[]
+
+  @@map("tracks")
+}
+
+model PlaylistTrack {
+  playlistId     String   @map("playlist_id") @db.VarChar(64)
+  trackSpotifyId String   @map("track_spotify_id") @db.VarChar(64)
+  playlist       Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track          Track    @relation(fields: [trackSpotifyId], references: [spotifyId], onDelete: Cascade)
+
+  @@id([playlistId, trackSpotifyId])
+  @@index([trackSpotifyId])
+  @@map("playlist_tracks")
+}
