@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,7 +27,16 @@ class TeamLobbyScreen extends StatelessWidget {
       title: 'Sala $roomCode',
       builder: (context, state) => state.status == MatchStatus.lobby
           ? _TeamLobbyBody(roomKey: key, state: state)
-          : TeamGameScreen(state: state),
+          : Consumer(
+              builder: (context, ref, _) => TeamGameScreen(
+                state: state,
+                send: ref.read(socketServiceProvider(key)).send,
+                onExit: () {
+                  unawaited(ref.read(sessionStoreProvider).clear(SessionRole.team, roomCode));
+                  context.go('/');
+                },
+              ),
+            ),
     );
   }
 }

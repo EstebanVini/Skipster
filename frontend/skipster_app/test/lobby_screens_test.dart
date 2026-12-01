@@ -94,13 +94,13 @@ void main() {
     expect(find.text('Se necesitan al menos 3 canciones jugables'), findsOneWidget);
   });
 
-  testWidgets('host: fuera de LOBBY muestra el placeholder de la Fase 4', (tester) async {
+  testWidgets('host: fuera de LOBBY muestra la consola del Host', (tester) async {
     final t = await _pump(tester, const HostLobbyScreen(roomCode: 'SKP-1234'), hostSession);
     t.serverConnect();
     await tester.pump();
     t.serverEmit('room:state_host', base('host', status: 'HOST_GRADING', currentTurn: turn()));
     await tester.pump();
-    expect(find.textContaining('Fase 4'), findsOneWidget);
+    expect(find.text('Parcial'), findsOneWidget);
     expect(startButton(), findsNothing);
   });
 

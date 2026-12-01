@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:go_router/go_router.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,7 +28,16 @@ class HostLobbyScreen extends StatelessWidget {
       title: 'Sala $roomCode',
       builder: (context, state) => state.status == MatchStatus.lobby
           ? _HostLobbyBody(roomKey: key, state: state)
-          : HostGameScreen(state: state),
+          : Consumer(
+              builder: (context, ref, _) => HostGameScreen(
+                state: state,
+                send: ref.read(socketServiceProvider(key)).send,
+                onExit: () {
+                  unawaited(ref.read(sessionStoreProvider).clear(SessionRole.host, roomCode));
+                  context.go('/');
+                },
+              ),
+            ),
     );
   }
 }

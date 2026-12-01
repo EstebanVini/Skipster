@@ -267,3 +267,6 @@ class SocketService {
     unawaited(_notices.close());
   }
 }
+
+/// Firma de [SocketService.send]; las pantallas de juego la reciben para poder probarse sin socket.
+typedef SendEvent = Future<void> Function(String event, [Map<String, Object?> data]);
