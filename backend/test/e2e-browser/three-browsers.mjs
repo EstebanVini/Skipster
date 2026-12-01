@@ -145,9 +145,9 @@ async function game(mode){
   await (await reveal(host,'button','Iniciar partida')).click(); await sleep(3000);
 
   const shots=new Set(); const shot=async(p,n)=>{if(!shots.has(n)){shots.add(n);await p.screenshot({path:'shot-'+P+'-'+n+'.png'});}};
-  const ctx={year:null,grade:null,stealN:0,skipDone:false,expiryDone:false,unaffordDone:false,buzzN:0,buzzer:-1,lastTurn:0,bonusN:0};
+  const ctx={year:null,grade:null,stealN:0,skipDone:false,expiryDone:false,unaffordDone:false,buzzN:0,rounds:0,buzzer:-1,preScore:null,lastTurn:0,bonusN:0};
   const plan=turn=>{ // nota por turno (CLASSIC): t1 No (nadie roba), t2 Sí, t3 No (robo aprobado), t4 No (ventana expira), t6 No (robo rechazado), resto Sí
-    if(T) return turn===2?'No':'Sí';
+    if(T) return turn===3?'No':'Sí'; // t2 es la ronda donde nadie responde
     return ({1:'No',3:'No',4:'No',6:'No'})[turn]||'Sí';
   };
   let over=false;
@@ -166,6 +166,7 @@ async function game(mode){
     // ---- ventana de robo
     if(await vis(host,'button',/Nadie roba/)){
       const bo=await bodyOf(other);
+      if(T&&ctx.preScore!==null&&!ctx.penaltyChecked){ctx.penaltyChecked=true; const sa=scoreOf(await bodyOf(at),NM[active]); check(P+' trivia: quien falla pierde 25 puntos ('+ctx.preScore+' → '+sa+')', sa===ctx.preScore-25);}
       if(ctx.stealN===0){
         check(P+' cuenta atrás "Robo: Ns" visible en host y equipo no activo', /Robo: \d+s/.test(await bodyOf(host))&&/Robo: \d+s/.test(bo));
       }
@@ -222,13 +223,30 @@ async function game(mode){
           continue;
         } else { check(P+' t4: el equipo con "Sí" previo tiene ficha de skip', false); ctx.skipDone=true; }
       }
+      if(T&&ctx.skipKeep){ // tras el skip el turno sigue siendo del mismo equipo: solo se reproduce y se cierra el audio
+        ctx.skipKeep=false; await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
+        await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200); log.push('trivia: canción nueva tras skip, mismo turno'); continue;
+      }
       await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
       if(T){
+        ctx.rounds++;
+        const both=async()=>(await vis(teams[0],'button',/RESPONDER/))&&(await vis(teams[1],'button',/RESPONDER/));
+        if(ctx.rounds===1){ // ronda 1: se pulsa DESPUÉS de cerrar el audio (estado TRIVIA_BUZZ)
+          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          check(P+' tras cerrar el audio: ambos ven "¡RESPONDER!" y el host "Nadie responde"', (await both())&&(await vis(host,'button',/Nadie responde/)));
+        } else if(ctx.rounds===2){ // ronda 2: nadie pulsa, el host pasa
+          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          check(P+' ronda sin respuesta: ambos ven "¡RESPONDER!" tras cerrar el audio', await both());
+          await host.getByRole('button',{name:/Nadie responde/}).click(); await sleep(1800);
+          check(P+' "Nadie responde" avanza a una ronda nueva sin turno asignado', (await vis(host,'button','Reproducir canción'))&&!/Turno \d+: /.test(await bodyOf(host)));
+          continue;
+        }
         const [b0,b1]=await Promise.all(teams.map(bodyOf));
         const v0=await vis(teams[0],'button',/RESPONDER/), v1=await vis(teams[1],'button',/RESPONDER/);
         check(P+' ronda '+(ctx.buzzN+1)+': "¡RESPONDER!" visible para ambos equipos', v0&&v1);
         await shot(teams[0],'buzz-t0'); await shot(host,'host-trivia');
         const first=ctx.buzzN%2===0?1:0; // alterna: el primero que pulsa se lleva el turno
+        if(ctx.rounds===3) ctx.preScore=scoreOf(await bodyOf(teams[first]),NM[first]); // ronda que se califica No: debe perder 25
         ctx.buzzN++; ctx.buzzer=first;
         await teams[first].getByRole('button',{name:/RESPONDER/}).click({force:true}); await sleep(120);
         await teams[1-first].getByRole('button',{name:/RESPONDER/}).click({force:true,timeout:1500}).catch(()=>{});
@@ -237,6 +255,15 @@ async function game(mode){
         check(P+' ronda '+ctx.buzzN+': toma el turno el primero en pulsar ('+NM[first]+')', new RegExp('Turno \\d+: '+NM[first]).test(hb));
         check(P+' ronda '+ctx.buzzN+': el otro equipo ve que no es su turno', new RegExp('Turno de '+NM[first]).test(await bodyOf(teams[1-first])));
         check(P+' ronda '+ctx.buzzN+': el modal del host se cierra solo y aparece la calificación', await vis(host,'button','Sí')&&(await host.locator('iframe').count())===0);
+        if(ctx.rounds===4){ // quien tiene el turno y una ficha usa skip: conserva el turno y los demás no pueden pulsar
+          const sk=teams[first].getByRole('button',{name:/Skip gratis/});
+          if(await sk.isVisible().catch(()=>false)){
+            await sk.click(); await sleep(1800);
+            const hb2=await bodyOf(host);
+            check(P+' skip en Trivia conserva el turno de '+NM[first], new RegExp('Turno \\d+: '+NM[first]).test(hb2)&&(await vis(host,'button','Reproducir canción'))&&!(await vis(teams[1-first],'button',/RESPONDER/)));
+            ctx.skipKeep=true;
+          } else check(P+' skip en Trivia: el equipo con ficha ve "Skip gratis"', false);
+        }
         continue;
       }
       await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200);
