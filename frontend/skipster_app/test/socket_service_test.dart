@@ -1,6 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:skipster_app/core/app_exception.dart';
+import 'package:skipster_app/core/providers.dart';
 import 'package:skipster_app/core/session_store.dart';
 import 'package:skipster_app/core/socket_service.dart';
 
@@ -147,6 +149,7 @@ void main() {
     final t = FakeTransport()
       ..acks['room:join_team'] = {'ok': true, 'teamId': 't9', 'reconnectToken': _token};
     final service = _service(t, store, SessionRole.team)..connect();
+    t.serverConnect();
     await service.joinNewTeam('Los Rápidos');
     expect(t.emitted.single.data, {'roomCode': _code, 'teamName': 'Los Rápidos'});
     final s = store.read(SessionRole.team, _code);
@@ -164,6 +167,7 @@ void main() {
         'message': 'Ya existe un equipo con ese nombre',
       };
     final service = _service(t, store, SessionRole.team);
+    t.serverConnect();
     await expectLater(
       service.joinNewTeam('X'),
       throwsA(isA<AppException>().having((e) => e.code, 'code', 'NAME_TAKEN')),
@@ -182,4 +186,152 @@ void main() {
     expect(service.state.value, isNull);
     service.dispose();
   });
+
+  test('joinNewTeam sin conexión da TIMEOUT y no deja un emit en buffer', () async {
+    final store = await _store();
+    final t = FakeTransport();
+    final service = _service(t, store, SessionRole.team);
+    await expectLater(
+      service.joinNewTeam('X'),
+      throwsA(isA<AppException>().having((e) => e.code, 'code', 'TIMEOUT')),
+    );
+    t.serverConnect();
+    await pumpEventQueue();
+    expect(t.buffered, isEmpty);
+    expect(t.emitted, isEmpty);
+    service.dispose();
+  });
+
+  test('joinNewTeam espera a que el transporte conecte', () async {
+    final store = await _store();
+    final t = FakeTransport()
+      ..acks['room:join_team'] = {'ok': true, 'teamId': 't1', 'reconnectToken': _token};
+    final service = _service(t, store, SessionRole.team);
+    final join = service.joinNewTeam('X');
+    await pumpEventQueue();
+    t.serverConnect();
+    await join;
+    expect(t.emitted.single.event, 'room:join_team');
+    service.dispose();
+  });
+
+  test('ciclo KICKED -> nuevo servicio permite joinNewTeam', () async {
+    final store = await _store(
+      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+    );
+    final transports = <FakeTransport>[];
+    final container = ProviderContainer(
+      overrides: [
+        sessionStoreProvider.overrideWithValue(store),
+        socketTransportFactoryProvider.overrideWithValue(() {
+          final t = FakeTransport()
+            ..acks['room:join_team'] = {'ok': true, 'teamId': 't2', 'reconnectToken': _token};
+          transports.add(t);
+          return t;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    const key = (SessionRole.team, _code);
+    final first = container.read(socketServiceProvider(key));
+    transports.single.serverConnect();
+    await pumpEventQueue();
+    transports.single.serverEmit('room:error', {'code': 'KICKED', 'message': 'fuera'});
+    await pumpEventQueue();
+    expect(store.read(SessionRole.team, _code), isNull);
+
+    container.invalidate(socketServiceProvider(key)); // lo que hace RoomScaffold
+    final second = container.read(socketServiceProvider(key));
+    expect(second, isNot(same(first)));
+    transports.last.serverConnect();
+    await second.joinNewTeam('Nuevo');
+    expect(store.read(SessionRole.team, _code)?.teamId, 't2');
+  });
+
+  test('INVALID_INPUT es fatal y termina la sesión', () async {
+    final store = await _store(
+      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+    );
+    final t = FakeTransport()
+      ..acks['room:join_team'] = {'ok': false, 'code': 'INVALID_INPUT', 'message': 'x'};
+    final service = _service(t, store, SessionRole.team)..connect();
+    final notice = service.notices.first;
+    t.serverConnect();
+    expect((await notice).endsSession, isTrue);
+    expect(store.read(SessionRole.team, _code), isNull);
+    service.dispose();
+  });
+
+  test('Session.tryParse rechaza tokens que no son UUID', () {
+    expect(
+      Session.tryParse('{"role":"team","roomCode":"$_code","token":"tok"}'),
+      isNull,
+    );
+    expect(
+      Session.tryParse('{"role":"team","roomCode":"$_code","token":"$_token"}'),
+      isNotNull,
+    );
+  });
+
+  test('un error inesperado en _join emite aviso y reintenta', () async {
+    final store = await _store(
+      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+    );
+    final t = _ThrowingOnce();
+    final service = _service(t, store, SessionRole.team)..connect();
+    final notice = service.notices.first;
+    t.serverConnect();
+    expect((await notice).code, 'JOIN_FAILED');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(service.joined.value, isTrue);
+    service.dispose();
+  });
+
+  test('avisos repetidos llegan como instancias distintas', () async {
+    final store = await _store();
+    final t = FakeTransport();
+    final service = _service(t, store, SessionRole.host);
+    final got = <SocketNotice>[];
+    service.notices.listen(got.add);
+    t
+      ..serverEmit('room:error', {'code': 'X', 'message': 'm'})
+      ..serverEmit('room:error', {'code': 'X', 'message': 'm'});
+    await pumpEventQueue();
+    expect(got, hasLength(2));
+    expect(identical(got[0], got[1]), isFalse);
+    service.dispose();
+  });
+
+  test('SESSION_REPLACED marca replaced y resume() vuelve a unir', () async {
+    final store = await _store(
+      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+    );
+    final t = FakeTransport();
+    final service = _service(t, store, SessionRole.team)..connect();
+    t.serverConnect();
+    await pumpEventQueue();
+    t.serverEmit('room:error', {'code': 'SESSION_REPLACED', 'message': 'otra'});
+    t.serverDisconnect();
+    expect(service.replaced.value, isTrue);
+    service.resume();
+    expect(service.replaced.value, isFalse);
+    expect(t.connectCalls, 2);
+    t.serverConnect();
+    await pumpEventQueue();
+    expect(service.joined.value, isTrue);
+    service.dispose();
+  });
+}
+
+class _ThrowingOnce extends FakeTransport {
+  var _thrown = false;
+
+  @override
+  Future<Object?> emitWithAck(String event, Object? data) {
+    if (!_thrown) {
+      _thrown = true;
+      throw StateError('boom');
+    }
+    return super.emitWithAck(event, data);
+  }
 }

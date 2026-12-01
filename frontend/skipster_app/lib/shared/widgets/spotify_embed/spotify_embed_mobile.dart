@@ -28,6 +28,15 @@ class _SpotifyEmbedPlayerState extends State<SpotifyEmbedPlayer> {
     if (uri != null) {
       _controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        // Solo Spotify: un enlace dentro del embed no debe llevar el WebView a otro origen.
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onNavigationRequest: (r) =>
+                Uri.tryParse(r.url)?.host.endsWith('spotify.com') ?? false
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent,
+          ),
+        )
         ..loadRequest(uri);
     }
   }

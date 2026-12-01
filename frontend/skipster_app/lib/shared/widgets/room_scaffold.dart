@@ -29,11 +29,47 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
       if (notice == null) return;
       showMessage(context, notice.message);
       if (notice.endsSession) {
+        // El servicio quedó desconectado y detenido: se descarta para que /join (o Home)
+        // cree uno nuevo. Se invalida tras navegar y con el container, que sobrevive al widget.
+        final container = ProviderScope.containerOf(context);
         context.go(role == SessionRole.host ? '/' : '/join/$code');
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => container.invalidate(socketServiceProvider(roomKey)),
+        );
       }
     });
     final connected = ref.watch(joinedProvider(roomKey)).value ?? false;
     final state = ref.watch(roomStateProvider(roomKey));
+
+    if (ref.watch(replacedProvider(roomKey)).value ?? false) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Esta sesión se abrió en otra pestaña o dispositivo.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: ref.read(socketServiceProvider(roomKey)).resume,
+                  child: const Text('Retomar aquí'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () => context.go('/'),
+                  child: const Text('Salir'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),

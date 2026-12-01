@@ -46,7 +46,7 @@ Future<FakeTransport> _pump(
 }
 
 void main() {
-  const hostSession = Session(role: SessionRole.host, roomCode: 'SKP-1234', token: 'tok');
+  const hostSession = Session(role: SessionRole.host, roomCode: 'SKP-1234', token: '11111111-1111-4111-8111-111111111111');
 
   Finder startButton() => find.ancestor(
     of: find.text('Iniciar partida'),
@@ -108,7 +108,7 @@ void main() {
     const session = Session(
       role: SessionRole.team,
       roomCode: 'SKP-1234',
-      token: 'tok',
+      token: '11111111-1111-4111-8111-111111111111',
       teamId: 't2',
     );
     final t = await _pump(tester, const TeamLobbyScreen(roomCode: 'SKP-1234'), session);

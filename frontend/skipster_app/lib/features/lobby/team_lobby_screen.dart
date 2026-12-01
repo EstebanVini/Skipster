@@ -62,14 +62,30 @@ class _TeamLobbyBody extends ConsumerWidget {
       for (final p in me.players) (name: p.name, playlistIds: p.playlistIds),
     ];
 
-    Future<void> update(List<_PlayerDraft> next) => service.send(
-      'lobby:update_team',
-      {
-        'players': [
-          for (final p in next) {'name': p.name, 'playlistIds': p.playlistIds},
+    // Se reconstruye desde el último estado al enviar: un import lento (hasta 60 s)
+    // no debe revivir jugadores o playlists borrados mientras tanto.
+    Future<void> mutate(List<_PlayerDraft> Function(List<_PlayerDraft> current) f) {
+      final latest = switch (ref.read(roomStateProvider(roomKey)).value) {
+        TeamState(:final me?) => [
+          for (final p in me.players) (name: p.name, playlistIds: p.playlistIds),
         ],
-      },
-    );
+        _ => players,
+      };
+      return service.send('lobby:update_team', {
+        'players': [
+          for (final p in f(latest)) {'name': p.name, 'playlistIds': p.playlistIds},
+        ],
+      });
+    }
+
+    List<_PlayerDraft> editPlayer(
+      List<_PlayerDraft> all,
+      String name,
+      List<String> Function(List<String> ids) edit,
+    ) => [
+      for (final p in all)
+        if (p.name == name) (name: p.name, playlistIds: edit(p.playlistIds)) else p,
+    ];
 
     return ResponsiveBody(
       children: [
@@ -96,34 +112,27 @@ class _TeamLobbyBody extends ConsumerWidget {
             player: players[i],
             onRemovePlayer: () => guarded(
               context,
-              () => update([...players]..removeAt(i)),
+              () => mutate((all) => [
+                for (final p in all)
+                  if (p.name != players[i].name) p,
+              ]),
             ),
             onRemovePlaylist: (id) => guarded(
               context,
-              () => update([
-                for (var j = 0; j < players.length; j++)
-                  if (j == i)
-                    (
-                      name: players[j].name,
-                      playlistIds: [
-                        for (final p in players[j].playlistIds)
-                          if (p != id) p,
-                      ],
-                    )
-                  else
-                    players[j],
-              ]),
+              () => mutate(
+                (all) => editPlayer(all, players[i].name, (ids) => [
+                  for (final p in ids)
+                    if (p != id) p,
+                ]),
+              ),
             ),
-            onAddPlaylist: (id) => update([
-              for (var j = 0; j < players.length; j++)
-                if (j == i)
-                  (
-                    name: players[j].name,
-                    playlistIds: [...players[j].playlistIds, id],
-                  )
-                else
-                  players[j],
-            ]),
+            onAddPlaylist: (id) => mutate(
+              (all) => editPlayer(
+                all,
+                players[i].name,
+                (ids) => ids.contains(id) ? ids : [...ids, id],
+              ),
+            ),
           ),
         _AddPlayerRow(
           onAdd: (name) async {
@@ -133,7 +142,12 @@ class _TeamLobbyBody extends ConsumerWidget {
                 'Ya hay un jugador con ese nombre',
               );
             }
-            await update([...players, (name: name, playlistIds: <String>[])]);
+            await mutate((all) {
+              if (all.any((p) => p.name.toLowerCase() == name.toLowerCase())) {
+                throw const AppException('NAME_TAKEN', 'Ya hay un jugador con ese nombre');
+              }
+              return [...all, (name: name, playlistIds: <String>[])];
+            });
           },
         ),
         const SizedBox(height: 16),
@@ -260,10 +274,21 @@ class _PlaylistTile extends ConsumerWidget {
       leading: const Icon(Icons.library_music),
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(subtitle),
-      trailing: IconButton(
-        tooltip: 'Quitar playlist',
-        icon: const Icon(Icons.close),
-        onPressed: onRemove,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (summary is AsyncError)
+            IconButton(
+              tooltip: 'Reintentar',
+              icon: const Icon(Icons.refresh),
+              onPressed: () => ref.invalidate(playlistSummaryProvider(id)),
+            ),
+          IconButton(
+            tooltip: 'Quitar playlist',
+            icon: const Icon(Icons.close),
+            onPressed: onRemove,
+          ),
+        ],
       ),
     );
   }

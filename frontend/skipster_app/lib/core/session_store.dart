@@ -27,6 +27,11 @@ final class Session {
     'teamId': ?teamId,
   };
 
+  static final _uuid = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
   static Session? tryParse(String raw) {
     try {
       return switch (jsonDecode(raw)) {
@@ -34,7 +39,7 @@ final class Session {
           'role': String role,
           'roomCode': String roomCode,
           'token': String token,
-        } && final Map<String, dynamic> m =>
+        } && final Map<String, dynamic> m when _uuid.hasMatch(token) =>
           Session(
             role: SessionRole.values.byName(role),
             roomCode: roomCode,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
@@ -46,16 +47,29 @@ final joinedProvider = StreamProvider.family<bool, RoomKey>(
   (ref, key) => ref.watch(socketServiceProvider(key)).joined.stream,
 );
 
+/// `true` si otra pestaña tomó la sesión (SESSION_REPLACED).
+final replacedProvider = StreamProvider.family<bool, RoomKey>(
+  (ref, key) => ref.watch(socketServiceProvider(key)).replaced.stream,
+);
+
 final noticesProvider = StreamProvider.family<SocketNotice, RoomKey>(
   (ref, key) => ref.watch(socketServiceProvider(key)).notices,
 );
 
 /// Resumen de una playlist por id (el backend responde desde caché tras la primera importación).
-final playlistSummaryProvider = FutureProvider.family<PlaylistSummary, String>(
-  (ref, id) => ref
-      .watch(apiClientProvider)
-      .importPlaylist('https://open.spotify.com/playlist/$id'),
-);
+final playlistSummaryProvider = FutureProvider.autoDispose.family<PlaylistSummary, String>((
+  ref,
+  id,
+) async {
+  try {
+    return await ref
+        .watch(apiClientProvider)
+        .importPlaylist('https://open.spotify.com/playlist/$id');
+  } on Object catch (e) {
+    debugPrint('Playlist summary $id failed: $e');
+    rethrow;
+  }
+});
 
 /// Verifica que la sala exista y siga en LOBBY (pantalla de unirse).
 final roomInfoProvider = FutureProvider.autoDispose.family<RoomInfo, String>(

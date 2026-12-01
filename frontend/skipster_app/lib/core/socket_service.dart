@@ -10,7 +10,9 @@ import 'socket_transport.dart';
 /// Aviso no solicitado del servidor o fallo de (re)unión.
 /// [endsSession] = la sesión guardada se borró y la pantalla debe salir de la sala.
 final class SocketNotice {
-  const SocketNotice(this.code, this.message, {this.endsSession = false});
+  // Sin `const` a propósito: instancias const idénticas se canonicalizan y Riverpod
+  // descartaría avisos repetidos (previous == next).
+  SocketNotice(this.code, this.message, {this.endsSession = false});
 
   final String code;
   final String message;
@@ -105,16 +107,36 @@ class SocketService {
 
   /// `true` cuando el servidor aceptó nuestro join (no solo el transporte).
   final joined = Latest<bool>();
+
+  /// `true` cuando otra pestaña tomó la sesión: este servicio queda en pausa hasta [resume].
+  final replaced = Latest<bool>();
   final _notices = StreamController<SocketNotice>.broadcast();
+  final _connects = StreamController<void>.broadcast();
   Stream<SocketNotice> get notices => _notices.stream;
 
   bool _joined = false;
   bool _stopped = false;
   Timer? _retry;
+  var _attempts = 0;
 
   void connect() => transport.connect();
 
-  void _onConnect() => unawaited(_join());
+  void _onConnect() {
+    if (!_connects.isClosed) _connects.add(null);
+    unawaited(_join());
+  }
+
+  /// Retoma la sesión tras SESSION_REPLACED (la otra pestaña pasa a ser la desplazada).
+  void resume() {
+    _stopped = false;
+    _attempts = 0;
+    replaced.add(false);
+    if (transport.isConnected) {
+      unawaited(_join());
+    } else {
+      transport.connect();
+    }
+  }
 
   void _onDisconnect() {
     _setJoined(false);
@@ -140,6 +162,7 @@ class SocketService {
       );
       switch (ack) {
         case AckOk():
+          _attempts = 0;
           _setJoined(true);
         case AckError(:final code, :final message):
           if (_isFatalJoinError(code)) {
@@ -150,11 +173,16 @@ class SocketService {
           }
       }
     } on TimeoutException {
-      _notify(const SocketNotice('TIMEOUT', 'El servidor no respondió, reintentando…'));
+      _notify(SocketNotice('TIMEOUT', 'El servidor no respondió, reintentando…'));
       _scheduleRetry();
     } on FormatException catch (e) {
       debugPrint('Bad join ack: $e');
-      _notify(const SocketNotice('BAD_RESPONSE', 'Respuesta inesperada del servidor'));
+      _notify(SocketNotice('BAD_RESPONSE', 'Respuesta inesperada del servidor'));
+      _scheduleRetry();
+    } on Object catch (e, st) {
+      // _join corre con unawaited: cualquier otro fallo se perdería en silencio.
+      debugPrint('Join failed: $e\n$st');
+      _notify(SocketNotice('JOIN_FAILED', 'No se pudo unir a la sala, reintentando…'));
       _scheduleRetry();
     }
   }
@@ -163,12 +191,15 @@ class SocketService {
     'INVALID_TOKEN',
     'UNAUTHORIZED',
     'ROOM_NOT_FOUND',
-    'GAME_STARTED',
+    'INVALID_INPUT',
   }.contains(code);
 
   void _scheduleRetry() {
     _retry?.cancel();
-    _retry = Timer(retryDelay, () {
+    // Backoff exponencial con tope (x16) para no martillear al servidor (RATE_LIMITED).
+    final factor = 1 << (_attempts < 4 ? _attempts : 4);
+    _attempts++;
+    _retry = Timer(retryDelay * factor, () {
       if (!_stopped && !_joined) unawaited(_join());
     });
   }
@@ -190,7 +221,7 @@ class SocketService {
       );
     } on FormatException catch (e) {
       debugPrint('Bad room state: $e');
-      _notify(const SocketNotice('BAD_STATE', 'Estado de sala inválido recibido del servidor'));
+      _notify(SocketNotice('BAD_STATE', 'Estado de sala inválido recibido del servidor'));
     }
   }
 
@@ -207,6 +238,7 @@ class SocketService {
         // La sesión guardada se conserva: pertenece a la otra pestaña.
         _stopped = true;
         _retry?.cancel();
+        replaced.add(true);
         _notify(SocketNotice(code, message));
       default:
         _notify(SocketNotice(code, message));
@@ -220,6 +252,7 @@ class SocketService {
   /// Une un equipo nuevo por nombre y guarda la sesión. Lanza [AppException] si falla.
   Future<void> joinNewTeam(String teamName) async {
     assert(role == SessionRole.team);
+    await _waitConnected();
     final ack = await _emit('room:join_team', {
       'roomCode': roomCode,
       'teamName': teamName,
@@ -242,7 +275,21 @@ class SocketService {
     await _emit(event, {'roomCode': roomCode, ...data});
   }
 
+  /// No emite con el transporte caído: socket.io lo dejaría en buffer y se enviaría
+  /// al reconectar aunque ya hayamos dado TIMEOUT (equipo huérfano).
+  Future<void> _waitConnected() async {
+    if (transport.isConnected) return;
+    try {
+      await _connects.stream.first.timeout(ackTimeout);
+    } on TimeoutException {
+      throw const AppException('TIMEOUT', 'No se pudo conectar con el servidor');
+    }
+  }
+
   Future<AckOk> _emit(String event, Map<String, Object?> payload) async {
+    if (!transport.isConnected) {
+      throw const AppException('NOT_CONNECTED', 'Sin conexión con la sala, reintentando…');
+    }
     try {
       final ack = Ack.parse(
         await transport.emitWithAck(event, payload).timeout(ackTimeout),
@@ -264,6 +311,8 @@ class SocketService {
     transport.dispose();
     unawaited(state.close());
     unawaited(joined.close());
+    unawaited(replaced.close());
+    unawaited(_connects.close());
     unawaited(_notices.close());
   }
 }
