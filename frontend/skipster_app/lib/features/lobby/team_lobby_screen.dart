@@ -1,0 +1,356 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/app_exception.dart';
+import '../../core/providers.dart';
+import '../../core/session_store.dart';
+import '../../models/models.dart';
+import '../../shared/snack.dart';
+import '../../shared/widgets/responsive_body.dart';
+import '../../shared/widgets/room_scaffold.dart';
+import '../team/team_game_screen.dart';
+
+/// `/play/:roomCode`: lobby del Equipo; fuera de LOBBY delega en la vista de partida (Fase 4).
+class TeamLobbyScreen extends StatelessWidget {
+  const TeamLobbyScreen({super.key, required this.roomCode});
+
+  final String roomCode;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = (SessionRole.team, roomCode);
+    return RoomScaffold<TeamState>(
+      roomKey: key,
+      title: 'Sala $roomCode',
+      builder: (context, state) => state.status == MatchStatus.lobby
+          ? _TeamLobbyBody(roomKey: key, state: state)
+          : TeamGameScreen(state: state),
+    );
+  }
+}
+
+/// Lista de jugadores tal como la tiene el servidor, en el formato de `lobby:update_team`.
+typedef _PlayerDraft = ({String name, List<String> playlistIds});
+
+class _TeamLobbyBody extends ConsumerWidget {
+  const _TeamLobbyBody({required this.roomKey, required this.state});
+
+  final RoomKey roomKey;
+  final TeamState state;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = state.me;
+    if (me == null) {
+      return const Center(child: Text('Tu equipo ya no está en la sala'));
+    }
+    final service = ref.watch(socketServiceProvider(roomKey));
+    final theme = Theme.of(context);
+    final players = [
+      for (final p in me.players) (name: p.name, playlistIds: p.playlistIds),
+    ];
+
+    Future<void> update(List<_PlayerDraft> next) => service.send(
+      'lobby:update_team',
+      {
+        'players': [
+          for (final p in next) {'name': p.name, 'playlistIds': p.playlistIds},
+        ],
+      },
+    );
+
+    return ResponsiveBody(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(me.name, style: theme.textTheme.headlineSmall),
+            ),
+            Chip(label: Text(me.isReady ? 'Listo' : 'Preparando')),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text('Jugadores', style: theme.textTheme.titleMedium),
+        if (players.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Agrega a cada integrante y pega el link de su playlist pública de Spotify.',
+            ),
+          ),
+        for (var i = 0; i < players.length; i++)
+          _PlayerCard(
+            key: ValueKey(me.players[i].playerId),
+            player: players[i],
+            onRemovePlayer: () => guarded(
+              context,
+              () => update([...players]..removeAt(i)),
+            ),
+            onRemovePlaylist: (id) => guarded(
+              context,
+              () => update([
+                for (var j = 0; j < players.length; j++)
+                  if (j == i)
+                    (
+                      name: players[j].name,
+                      playlistIds: [
+                        for (final p in players[j].playlistIds)
+                          if (p != id) p,
+                      ],
+                    )
+                  else
+                    players[j],
+              ]),
+            ),
+            onAddPlaylist: (id) => update([
+              for (var j = 0; j < players.length; j++)
+                if (j == i)
+                  (
+                    name: players[j].name,
+                    playlistIds: [...players[j].playlistIds, id],
+                  )
+                else
+                  players[j],
+            ]),
+          ),
+        _AddPlayerRow(
+          onAdd: (name) async {
+            if (players.any((p) => p.name.toLowerCase() == name.toLowerCase())) {
+              throw const AppException(
+                'NAME_TAKEN',
+                'Ya hay un jugador con ese nombre',
+              );
+            }
+            await update([...players, (name: name, playlistIds: <String>[])]);
+          },
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: () => guarded(
+            context,
+            () => service.send('lobby:toggle_ready', {'isReady': !me.isReady}),
+          ),
+          icon: Icon(me.isReady ? Icons.undo : Icons.check),
+          label: Text(me.isReady ? 'Quitar "Listo"' : 'Estoy listo'),
+        ),
+        const SizedBox(height: 24),
+        Text('Equipos en la sala', style: theme.textTheme.titleMedium),
+        for (final t in state.teams)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              t.isReady ? Icons.check_circle : Icons.hourglass_empty,
+              color: t.isReady ? Colors.greenAccent : null,
+            ),
+            title: Text(t.teamId == state.myTeamId ? '${t.name} (tú)' : t.name),
+          ),
+      ],
+    );
+  }
+}
+
+class _PlayerCard extends ConsumerWidget {
+  const _PlayerCard({
+    super.key,
+    required this.player,
+    required this.onRemovePlayer,
+    required this.onRemovePlaylist,
+    required this.onAddPlaylist,
+  });
+
+  final _PlayerDraft player;
+  final VoidCallback onRemovePlayer;
+  final void Function(String id) onRemovePlaylist;
+  final Future<void> Function(String id) onAddPlaylist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.person),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    player.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Quitar jugador',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: onRemovePlayer,
+                ),
+              ],
+            ),
+            for (final id in player.playlistIds)
+              _PlaylistTile(id: id, onRemove: () => onRemovePlaylist(id)),
+            const SizedBox(height: 8),
+            _AddPlaylistRow(
+              onAdd: (url) async {
+                final summary = await ref
+                    .read(apiClientProvider)
+                    .importPlaylist(url);
+                if (summary.playableTracks == 0) {
+                  throw AppException(
+                    'NO_PLAYABLE_TRACKS',
+                    '"${summary.name}" no tiene canciones válidas',
+                  );
+                }
+                if (player.playlistIds.contains(summary.id)) {
+                  throw const AppException(
+                    'DUPLICATE_PLAYLIST',
+                    'Esa playlist ya está agregada',
+                  );
+                }
+                await onAddPlaylist(summary.id);
+                if (context.mounted) {
+                  showMessage(
+                    context,
+                    '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
+                  );
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlaylistTile extends ConsumerWidget {
+  const _PlaylistTile({required this.id, required this.onRemove});
+
+  final String id;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summary = ref.watch(playlistSummaryProvider(id));
+    final (title, subtitle) = switch (summary) {
+      AsyncData(:final value) => (
+        value.name,
+        '${value.playableTracks} de ${value.totalTracks} canciones válidas',
+      ),
+      AsyncError() => ('Playlist $id', 'No se pudo cargar el resumen'),
+      _ => ('Playlist…', 'Cargando'),
+    };
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.library_music),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(subtitle),
+      trailing: IconButton(
+        tooltip: 'Quitar playlist',
+        icon: const Icon(Icons.close),
+        onPressed: onRemove,
+      ),
+    );
+  }
+}
+
+/// Campo + botón con estado de ocupado. [onSubmit] lanza para mostrar el error como SnackBar.
+class _InputRow extends StatefulWidget {
+  const _InputRow({
+    required this.label,
+    required this.button,
+    required this.onSubmit,
+    this.maxLength,
+  });
+
+  final String label;
+  final String button;
+  final int? maxLength;
+  final Future<void> Function(String value) onSubmit;
+
+  @override
+  State<_InputRow> createState() => _InputRowState();
+}
+
+class _InputRowState extends State<_InputRow> {
+  final _controller = TextEditingController();
+  var _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final value = _controller.text.trim();
+    if (value.isEmpty) return;
+    setState(() => _busy = true);
+    final ok = await guarded(context, () => widget.onSubmit(value));
+    if (!mounted) return;
+    if (ok) _controller.clear();
+    setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            maxLength: widget.maxLength,
+            buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+            decoration: InputDecoration(labelText: widget.label, isDense: true),
+            onSubmitted: (_) => _busy ? null : _submit(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 48,
+          child: FilledButton.tonal(
+            onPressed: _busy ? null : _submit,
+            style: FilledButton.styleFrom(minimumSize: const Size(88, 48)),
+            child: _busy
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(widget.button),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddPlayerRow extends StatelessWidget {
+  const _AddPlayerRow({required this.onAdd});
+
+  final Future<void> Function(String name) onAdd;
+
+  @override
+  Widget build(BuildContext context) => _InputRow(
+    label: 'Nombre del jugador',
+    button: 'Agregar',
+    maxLength: 40,
+    onSubmit: onAdd,
+  );
+}
+
+class _AddPlaylistRow extends StatelessWidget {
+  const _AddPlaylistRow({required this.onAdd});
+
+  final Future<void> Function(String url) onAdd;
+
+  @override
+  Widget build(BuildContext context) => _InputRow(
+    label: 'Pega el link de su playlist de Spotify',
+    button: 'Importar',
+    onSubmit: onAdd,
+  );
+}

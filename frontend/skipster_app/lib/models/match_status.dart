@@ -1,0 +1,41 @@
+/// Estados de la partida (backend `Status`). El parseo es exhaustivo: un valor
+/// desconocido lanza [FormatException] en vez de caer en un estado por defecto.
+enum MatchStatus {
+  lobby,
+  turnAudioPlayback,
+  turnGuessingTimer,
+  hostGrading,
+  bonusDecision,
+  hostBonusGrading,
+  turnSummary,
+  gameOver;
+
+  static MatchStatus parse(Object? value) => switch (value) {
+    'LOBBY' => lobby,
+    'TURN_AUDIO_PLAYBACK' => turnAudioPlayback,
+    'TURN_GUESSING_TIMER' => turnGuessingTimer,
+    'HOST_GRADING' => hostGrading,
+    'BONUS_DECISION' => bonusDecision,
+    'HOST_BONUS_GRADING' => hostBonusGrading,
+    'TURN_SUMMARY' => turnSummary,
+    'GAME_OVER' => gameOver,
+    _ => throw FormatException('Unknown match status', value),
+  };
+}
+
+/// Calificación del host (`YES` | `PARTIAL` | `NO`).
+enum Grade {
+  yes,
+  partial,
+  no;
+
+  static Grade parse(Object? value) => switch (value) {
+    'YES' => yes,
+    'PARTIAL' => partial,
+    'NO' => no,
+    _ => throw FormatException('Unknown grade', value),
+  };
+
+  static Grade? parseOrNull(Object? value) =>
+      value == null ? null : parse(value);
+}
