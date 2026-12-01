@@ -104,7 +104,7 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
   const res = await fetch(`${base}/api/rooms`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ settings: { targetTimelineLength: 2 } }),
+    body: JSON.stringify({ settings: { targetTimelineLength: 2, initialCards: 1 } }),
   });
   const { roomCode, hostToken } = (await res.json()) as { roomCode: string; hostToken: string };
 
@@ -148,8 +148,13 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
 
   const tl = h.teams.find((t) => t.teamId === active.teamId)!.timeline;
   const slot = [...Array(tl.length + 1).keys()].find((i) => isSlotCorrect(tl, i, h.currentTurn!.track!.releaseYear))!;
-  await ack(active.s, "team:select_slot", { roomCode, slotIndex: slot });
-  await ack(host, "host:grade_turn", { roomCode, grade: "YES" });
+  // select_slot antes de calificar: el estado aún es TURN_GUESSING_TIMER.
+  assert.equal((await ack(active.s, "team:select_slot", { roomCode, slotIndex: slot })).code, "INVALID_STATE");
+  assert.equal((await ack(host, "host:grade_turn", { roomCode, grade: "YES" })).ok, true);
+  h = await hostState.until((v) => v.status === "TEAM_PLACEMENT");
+  assert.equal(h.currentTurn!.timerEndsAt, null);
+  assert.equal(h.currentTurn!.hostGrade, "YES");
+  assert.equal((await ack(active.s, "team:select_slot", { roomCode, slotIndex: slot })).ok, true);
   const bonus = await active.state.until((v) => v.status === "BONUS_DECISION");
   assert.equal(bonus.currentTurn!.track, null);
 
@@ -202,7 +207,7 @@ test("app.close() no se cuelga con clientes conectados", async () => {
   s.disconnect();
 });
 
-test("timer autoritativo: se re-arma al reiniciar y expira hacia HOST_GRADING", async () => {
+test("timer autoritativo: se re-arma al reiniciar y expira hacia TEAM_PLACEMENT", async () => {
   const res = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const { roomCode } = (await res.json()) as { roomCode: string };
   const card = { spotifyId: "x", title: "x", artist: "x", album: null, releaseYear: 2000, coverUrl: null };
@@ -225,5 +230,61 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia HOST_GRADING", 
   );
   await built.game.recover();
   await new Promise((r) => setTimeout(r, 800));
-  assert.equal((await findMatch(roomCode))?.status, "HOST_GRADING");
+  const after = await findMatch(roomCode);
+  assert.equal(after?.status, "TEAM_PLACEMENT");
+  assert.equal(after?.currentTurn?.hostGrade, "NO");
+  assert.equal(after?.currentTurn?.timerEndsAt, null);
+});
+
+async function newRoom() {
+  const res = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  return (await res.json()) as { roomCode: string; hostToken: string };
+}
+
+test("host:update_settings valida rol, rango y solo funciona en LOBBY", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const host = await client();
+  const hostState = track<HostView>(host, "room:state_host");
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  const team = await client();
+  await ack(team, "room:join_team", { roomCode, teamName: "ITEST ajustes" });
+
+  assert.equal((await ack(team, "host:update_settings", { roomCode, turnTimerSeconds: 60 })).code, "FORBIDDEN");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 5 })).code, "INVALID_INPUT");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 301 })).code, "INVALID_INPUT");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 45.5 })).code, "INVALID_INPUT");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 60 })).ok, true);
+  assert.equal((await hostState.until((v) => v.settings.turnTimerSeconds === 60)).settings.turnTimerSeconds, 60);
+
+  await matches().updateOne({ roomCode }, { $set: { status: "TURN_SUMMARY" } });
+  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 90 })).code, "INVALID_STATE");
+  assert.equal((await findMatch(roomCode))?.settings.turnTimerSeconds, 60);
+  await matches().deleteOne({ roomCode });
+});
+
+test("host:cancel_room borra la sala, avisa a los equipos y desconecta", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const host = await client();
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  const team = await client();
+  await ack(team, "room:join_team", { roomCode, teamName: "ITEST cancelada" });
+
+  assert.equal((await ack(team, "host:cancel_room", { roomCode })).code, "FORBIDDEN");
+  const error = new Promise<{ code: string; message: string }>((r) => team.once("room:error", r));
+  const gone = new Promise<void>((r) => team.once("disconnect", () => r()));
+  assert.equal((await ack(host, "host:cancel_room", { roomCode })).ok, true);
+  assert.deepEqual(await error, { code: "ROOM_CANCELLED", message: "El host canceló la sala" });
+  await gone;
+  assert.equal(await findMatch(roomCode), null);
+  assert.equal((await fetch(`${base}/api/rooms/${roomCode}`)).status, 404);
+});
+
+test("host:cancel_room falla fuera de LOBBY", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const host = await client();
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  await matches().updateOne({ roomCode }, { $set: { status: "TURN_SUMMARY" } });
+  assert.equal((await ack(host, "host:cancel_room", { roomCode })).code, "INVALID_STATE");
+  assert.ok(await findMatch(roomCode));
+  await matches().deleteOne({ roomCode });
 });

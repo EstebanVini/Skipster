@@ -38,6 +38,7 @@ class TeamGameScreen extends StatelessWidget {
     }
     final turn = s.currentTurn;
     final active = turn == null ? null : _teamById(s, turn.activeTeamId);
+    final mine = _teamById(s, s.myTeamId);
     final isMine = turn != null && turn.activeTeamId == s.myTeamId;
     final theme = Theme.of(context);
     final who = isMine ? 'Es tu turno' : 'Turno de ${active?.name ?? '…'}';
@@ -66,14 +67,16 @@ class TeamGameScreen extends StatelessWidget {
             ),
           Text(
             isMine
-                ? 'Adivina la canción y elige dónde va en tu línea del tiempo.'
+                ? 'Adivina la canción de palabra; el host te calificará.'
                 : '${active?.name ?? 'Otro equipo'} está adivinando…',
             textAlign: TextAlign.center,
           ),
         ],
       ),
-      MatchStatus.hostGrading => const Text(
-        'El host está calificando la respuesta…',
+      MatchStatus.teamPlacement => Text(
+        isMine
+            ? 'Elige dónde va en tu línea del tiempo'
+            : 'Turno de ${active?.name ?? 'otro equipo'}',
         textAlign: TextAlign.center,
       ),
       MatchStatus.bonusDecision =>
@@ -150,18 +153,13 @@ class TeamGameScreen extends StatelessWidget {
             onPressed: turn.skipUsed ? null : () => send('team:use_skip'),
           ),
         ],
-        if (active != null) ...[
+        if (mine != null) ...[
           const SizedBox(height: 16),
-          Text(
-            isMine
-                ? 'Tu línea del tiempo'
-                : 'Línea del tiempo de ${active.name}',
-            style: theme.textTheme.titleSmall,
-          ),
+          Text('Tu línea del tiempo', style: theme.textTheme.titleSmall),
           TimelineView(
-            key: ValueKey(active.teamId),
-            cards: active.timeline,
-            interactive: isMine && s.status == MatchStatus.turnGuessingTimer,
+            key: ValueKey(mine.teamId),
+            cards: mine.timeline,
+            interactive: isMine && s.status == MatchStatus.teamPlacement,
             selectedSlot: slotStillPending(s.status)
                 ? turn?.selectedSlotIndex
                 : null,

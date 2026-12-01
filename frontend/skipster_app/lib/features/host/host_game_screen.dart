@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -96,9 +98,27 @@ class _HostGameScreenState extends State<HostGameScreen> {
         label: 'Reproducir canción',
         onPressed: _openEmbed,
       ),
-      MatchStatus.turnGuessingTimer || MatchStatus.hostGrading => _GradeButtons(
-        enabled: s.status == MatchStatus.hostGrading,
+      MatchStatus.turnGuessingTimer => _GradeButtons(
+        endsAt: turn?.timerEndsAt,
+        serverNow: s.serverNow,
         onGrade: (g) => widget.send('host:grade_turn', {'grade': g}),
+      ),
+      MatchStatus.teamPlacement => Column(
+        children: [
+          const Text(
+            'El equipo está colocando la canción…',
+            textAlign: TextAlign.center,
+          ),
+          // Salida si el equipo activo se desconectó: el servidor solo la acepta en ese caso.
+          if (team != null && !team.connected) ...[
+            const SizedBox(height: 8),
+            AsyncButton(
+              label: 'Saltar turno (equipo desconectado)',
+              icon: Icons.skip_next,
+              onPressed: () => widget.send('host:next_turn', {}),
+            ),
+          ],
+        ],
       ),
       MatchStatus.bonusDecision => const Text(
         'El equipo decide si intenta adivinar el álbum…',
@@ -175,13 +195,6 @@ class _HostGameScreenState extends State<HostGameScreen> {
               style: theme.textTheme.displayMedium,
             ),
           ),
-        if (s.status == MatchStatus.hostGrading)
-          Text(
-            turn?.selectedSlotIndex == null
-                ? 'Se acabó el tiempo sin elegir posición'
-                : 'El equipo bloqueó su posición',
-            textAlign: TextAlign.center,
-          ),
         const SizedBox(height: 8),
         if (track != null) TrackDetails(track: track),
         const SizedBox(height: 12),
@@ -214,14 +227,56 @@ TeamInfo? _activeTeam(HostState s) {
   return null;
 }
 
-class _GradeButtons extends StatelessWidget {
-  const _GradeButtons({required this.enabled, required this.onGrade});
+/// Sí/Parcial/No: habilitados mientras el temporizador no llegó a 0 (reloj corregido con serverNow).
+class _GradeButtons extends StatefulWidget {
+  const _GradeButtons({
+    required this.endsAt,
+    required this.serverNow,
+    required this.onGrade,
+  });
 
-  final bool enabled;
+  final int? endsAt;
+  final int serverNow;
   final Future<void> Function(String grade) onGrade;
 
   @override
+  State<_GradeButtons> createState() => _GradeButtonsState();
+}
+
+class _GradeButtonsState extends State<_GradeButtons> {
+  Timer? _timer;
+  late int _skew; // serverNow - reloj local, medido cuando llegó el estado
+
+  @override
+  void initState() {
+    super.initState();
+    _calibrate();
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didUpdateWidget(_GradeButtons old) {
+    super.didUpdateWidget(old);
+    if (old.serverNow != widget.serverNow) _calibrate();
+  }
+
+  void _calibrate() =>
+      _skew = widget.serverNow - DateTime.now().millisecondsSinceEpoch;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final endsAt = widget.endsAt;
+    final enabled =
+        endsAt == null ||
+        endsAt - (DateTime.now().millisecondsSinceEpoch + _skew) > 0;
     Widget button(String label, String grade, {bool outlined = false}) =>
         Expanded(
           child: Padding(
@@ -229,7 +284,7 @@ class _GradeButtons extends StatelessWidget {
             child: AsyncButton(
               label: label,
               outlined: outlined,
-              onPressed: enabled ? () => onGrade(grade) : null,
+              onPressed: enabled ? () => widget.onGrade(grade) : null,
             ),
           ),
         );

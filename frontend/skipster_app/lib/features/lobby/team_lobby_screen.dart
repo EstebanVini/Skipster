@@ -50,6 +50,8 @@ class TeamLobbyScreen extends StatelessWidget {
 /// Lista de jugadores tal como la tiene el servidor, en el formato de `lobby:update_team`.
 typedef _PlayerDraft = ({String name, List<String> playlistIds});
 
+bool _sameName(String a, String b) => a.toLowerCase() == b.toLowerCase();
+
 class _TeamLobbyBody extends ConsumerWidget {
   const _TeamLobbyBody({required this.roomKey, required this.state});
 
@@ -123,6 +125,23 @@ class _TeamLobbyBody extends ConsumerWidget {
           _PlayerCard(
             key: ValueKey(me.players[i].playerId),
             player: players[i],
+            onRename: (name) => mutate((all) {
+              final old = players[i].name;
+              if (name == old) return all;
+              if (all.any((p) => p.name != old && _sameName(p.name, name))) {
+                throw const AppException(
+                  'NAME_TAKEN',
+                  'Ya hay un jugador con ese nombre',
+                );
+              }
+              return [
+                for (final p in all)
+                  if (p.name == old)
+                    (name: name, playlistIds: p.playlistIds)
+                  else
+                    p,
+              ];
+            }),
             onRemovePlayer: () => guarded(
               context,
               () => mutate(
@@ -154,24 +173,46 @@ class _TeamLobbyBody extends ConsumerWidget {
             ),
           ),
         _AddPlayerRow(
-          onAdd: (name) async {
-            if (players.any(
-              (p) => p.name.toLowerCase() == name.toLowerCase(),
-            )) {
-              throw const AppException(
-                'NAME_TAKEN',
-                'Ya hay un jugador con ese nombre',
+          onAdd: (url) async {
+            final summary = await ref
+                .read(apiClientProvider)
+                .importPlaylist(url);
+            if (summary.playableTracks == 0) {
+              throw AppException(
+                'NO_PLAYABLE_TRACKS',
+                '"${summary.name}" no tiene canciones válidas',
               );
             }
             await mutate((all) {
-              if (all.any((p) => p.name.toLowerCase() == name.toLowerCase())) {
+              if (all.any((p) => p.playlistIds.contains(summary.id))) {
                 throw const AppException(
-                  'NAME_TAKEN',
-                  'Ya hay un jugador con ese nombre',
+                  'DUPLICATE_PLAYLIST',
+                  'Esa playlist ya está agregada',
                 );
               }
-              return [...all, (name: name, playlistIds: <String>[])];
+              // ponytail: nombre = owner de Spotify; si choca se numera. Luego es editable.
+              final owner = summary.owner?.trim() ?? '';
+              final base = (owner.isEmpty ? 'Jugador ${all.length + 1}' : owner)
+                  .characters
+                  .take(40)
+                  .toString();
+              var name = base;
+              for (var n = 2; all.any((p) => _sameName(p.name, name)); n++) {
+                final suffix = ' $n';
+                // El servidor limita el nombre a 40 caracteres.
+                name = '${base.characters.take(40 - suffix.length)}$suffix';
+              }
+              return [
+                ...all,
+                (name: name, playlistIds: [summary.id]),
+              ];
             });
+            if (context.mounted) {
+              showMessage(
+                context,
+                '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
+              );
+            }
           },
         ),
         const SizedBox(height: 16),
@@ -210,12 +251,14 @@ class _PlayerCard extends ConsumerWidget {
   const _PlayerCard({
     super.key,
     required this.player,
+    required this.onRename,
     required this.onRemovePlayer,
     required this.onRemovePlaylist,
     required this.onAddPlaylist,
   });
 
   final _PlayerDraft player;
+  final Future<void> Function(String name) onRename;
   final VoidCallback onRemovePlayer;
   final void Function(String id) onRemovePlaylist;
   final Future<void> Function(String id) onAddPlaylist;
@@ -233,9 +276,9 @@ class _PlayerCard extends ConsumerWidget {
                 const Icon(Icons.person),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    player.name,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  child: _PlayerNameField(
+                    name: player.name,
+                    onRename: onRename,
                   ),
                 ),
                 IconButton(
@@ -330,12 +373,10 @@ class _InputRow extends StatefulWidget {
     required this.label,
     required this.button,
     required this.onSubmit,
-    this.maxLength,
   });
 
   final String label;
   final String button;
-  final int? maxLength;
   final Future<void> Function(String value) onSubmit;
 
   @override
@@ -370,7 +411,6 @@ class _InputRowState extends State<_InputRow> {
         Expanded(
           child: TextField(
             controller: _controller,
-            maxLength: widget.maxLength,
             buildCounter: (
               _, {
               required currentLength,
@@ -403,14 +443,82 @@ class _InputRowState extends State<_InputRow> {
 class _AddPlayerRow extends StatelessWidget {
   const _AddPlayerRow({required this.onAdd});
 
-  final Future<void> Function(String name) onAdd;
+  final Future<void> Function(String url) onAdd;
 
   @override
   Widget build(BuildContext context) => _InputRow(
-    label: 'Nombre del jugador',
+    label: 'Link de la playlist del nuevo jugador',
     button: 'Agregar',
-    maxLength: 40,
     onSubmit: onAdd,
+  );
+}
+
+/// Nombre editable del jugador; se confirma con Enter o al perder el foco.
+class _PlayerNameField extends StatefulWidget {
+  const _PlayerNameField({required this.name, required this.onRename});
+
+  final String name;
+  final Future<void> Function(String name) onRename;
+
+  @override
+  State<_PlayerNameField> createState() => _PlayerNameFieldState();
+}
+
+class _PlayerNameFieldState extends State<_PlayerNameField> {
+  late final _controller = TextEditingController(text: widget.name);
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) unawaited(_commit());
+    });
+  }
+
+  @override
+  void didUpdateWidget(_PlayerNameField old) {
+    super.didUpdateWidget(old);
+    if (old.name != widget.name && !_focus.hasFocus) {
+      _controller.text = widget.name;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _commit() async {
+    final value = _controller.text.trim();
+    if (value == widget.name) return;
+    if (value.isEmpty) {
+      _controller.text = widget.name;
+      return;
+    }
+    final ok = await guarded(context, () => widget.onRename(value));
+    if (!ok && mounted) _controller.text = widget.name;
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _controller,
+    focusNode: _focus,
+    maxLength: 40,
+    style: Theme.of(context).textTheme.titleMedium,
+    buildCounter: (
+      _, {
+      required currentLength,
+      required isFocused,
+      maxLength,
+    }) => null,
+    decoration: const InputDecoration(
+      labelText: 'Nombre del jugador',
+      isDense: true,
+    ),
+    onSubmitted: (_) => _commit(),
   );
 }
 

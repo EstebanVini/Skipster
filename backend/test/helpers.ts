@@ -36,14 +36,15 @@ export function must(m: Match, action: Action, now = new Date(1_000)): Match {
 
 /**
  * Partida con equipos A y B listos. El mazo se saca con pop(): el último elemento sale primero.
- * Cartas iniciales: A recibe 2000, B recibe 1990. Primera canción del turno: `first`.
+ * Cartas iniciales (initialCards: 1 salvo que se indique): A recibe 2000, B recibe 1990. Primera canción del turno: `first`.
  */
 export function started(rest: TurnTrack[], first: TurnTrack, settings: Partial<Match["settings"]> = {}): Match {
-  let m = lobby(settings);
+  let m = lobby({ initialCards: 1, ...settings });
   for (const id of ["A", "B"]) {
     m = must(m, { type: "JOIN_TEAM", teamId: id, name: `Team ${id}`, reconnectToken: `tok-${id}`, socketId: null });
     m = must(m, { type: "UPDATE_TEAM", teamId: id, players: [{ playerId: `p${id}`, name: `P${id}`, playlistIds: ["pl"] }] });
     m = must(m, { type: "TOGGLE_READY", teamId: id, isReady: true });
   }
-  return must(m, { type: "START", deck: [...rest, first, track("initB", 1990), track("initA", 2000)] });
+  const initial = m.settings.initialCards > 0 ? [track("initB", 1990), track("initA", 2000)] : [];
+  return must(m, { type: "START", deck: [...rest, first, ...initial] });
 }

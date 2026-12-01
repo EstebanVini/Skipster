@@ -103,7 +103,7 @@ void main() {
       final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
       expect(find.text('Es tu turno'), findsOneWidget);
       expect(_enabled(tester, 'Hacer Skip (-25 pts)'), isTrue);
-      expect(find.text('+ Colocar aquí'), findsNothing);
+      expect(find.text('Antes'), findsNothing);
       await tester.tap(find.byKey(const Key('skip')));
       await tester.pump();
       expect(sent, ['team:use_skip {}']);
@@ -119,31 +119,36 @@ void main() {
       expect(_enabled(tester, 'Skip usado'), isFalse);
     });
 
-    testWidgets('GUESSING: slots interactivos emiten team:select_slot', (
+    testWidgets('GUESSING: adivina de palabra; línea no interactiva', (
       tester,
     ) async {
-      final sent = await _pumpTeam(tester, 'TURN_GUESSING_TIMER');
+      await _pumpTeam(tester, 'TURN_GUESSING_TIMER');
       expect(find.byKey(const Key('countdown')), findsOneWidget);
-      expect(
-        find.text('+ Colocar aquí'),
-        findsNWidgets(2),
-      ); // 1 carta -> 2 huecos
-      await tester.tap(find.byKey(const Key('slot-1')));
+      expect(find.textContaining('de palabra'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('card-0')));
       await tester.pump();
-      expect(sent, ['team:select_slot {"slotIndex":1}']);
+      expect(find.text('Antes'), findsNothing);
+      expect(find.byKey(const Key('skip')), findsOneWidget);
     });
 
-    testWidgets('HOST_GRADING: ni slots ni Skip; marca el hueco elegido', (
+    testWidgets('TEAM_PLACEMENT: tarjeta -> flechas emiten team:select_slot', (
       tester,
     ) async {
-      await _pumpTeam(
+      final sent = await _pumpTeam(
         tester,
-        'HOST_GRADING',
-        turnOverrides: {'selectedSlotIndex': 0, 'timerEndsAt': null},
+        'TEAM_PLACEMENT',
+        turnOverrides: {'timerEndsAt': null},
       );
-      expect(find.text('+ Colocar aquí'), findsNothing);
+      expect(
+        find.text('Elige dónde va en tu línea del tiempo'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('skip')), findsNothing);
-      expect(find.textContaining('Elegido: Antes de 1999'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('card-0')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('after-0')));
+      await tester.pump();
+      expect(sent, ['team:select_slot {"slotIndex":1}']);
     });
 
     testWidgets('BONUS_DECISION: Adivinar Álbum / Pasar', (tester) async {
@@ -197,11 +202,72 @@ void main() {
         await _pumpTeam(tester, status, me: 't2');
         expect(find.text('Turno de Team t1'), findsOneWidget);
         expect(find.byKey(const Key('skip')), findsNothing);
-        expect(find.text('+ Colocar aquí'), findsNothing);
+        expect(find.text('Antes'), findsNothing);
         expect(find.text('Adivinar Álbum'), findsNothing);
         expect(find.text('Pasar'), findsNothing);
       });
     }
+
+    testWidgets('TEAM_PLACEMENT: ve su propia línea y no puede colocar', (
+      tester,
+    ) async {
+      await _pumpTeam(
+        tester,
+        'TEAM_PLACEMENT',
+        me: 't2',
+        turnOverrides: {'timerEndsAt': null},
+      );
+      expect(find.text('Turno de Team t1'), findsWidgets);
+      expect(find.text('Tu línea del tiempo'), findsOneWidget);
+      expect(find.textContaining('Línea del tiempo de'), findsNothing);
+      await tester.tap(find.byKey(const Key('card-0')));
+      await tester.pump();
+      expect(find.text('Antes'), findsNothing);
+    });
+
+    testWidgets('inactivo ve SU línea (no la del activo)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(500, 2400);
+      addTearDown(tester.view.reset);
+      final j = _json('team', 'TURN_AUDIO_PLAYBACK', me: 't2');
+      (j['teams']! as List<Object?>)[1] = {
+        ...team(id: 't2'),
+        'timeline': [card(id: 'x', year: 1977)],
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TeamGameScreen(
+              state: TeamState.fromJson(j),
+              send: (e, [d = const {}]) async {},
+              onExit: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('1977'), findsOneWidget);
+      expect(find.text('1999'), findsNothing);
+    });
+
+    testWidgets('línea vacía al inicio: sin cartas', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(500, 2400);
+      addTearDown(tester.view.reset);
+      final j = _json('team', 'TURN_AUDIO_PLAYBACK');
+      (j['teams']! as List<Object?>)[0] = {...team(), 'timeline': <Object?>[]};
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TeamGameScreen(
+              state: TeamState.fromJson(j),
+              send: (e, [d = const {}]) async {},
+              onExit: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('card-0')), findsNothing);
+    });
 
     testWidgets('GUESSING: ve el contador', (tester) async {
       await _pumpTeam(tester, 'TURN_GUESSING_TIMER', me: 't2');
@@ -230,29 +296,48 @@ void main() {
       },
     );
 
-    testWidgets('GUESSING: contador; calificar deshabilitado', (tester) async {
-      await _pumpHost(tester, 'TURN_GUESSING_TIMER');
-      expect(find.byKey(const Key('countdown')), findsOneWidget);
-      expect(_enabled(tester, 'Sí'), isFalse);
-    });
+    testWidgets(
+      'GUESSING: Sí/Parcial/No habilitados y emiten host:grade_turn',
+      (tester) async {
+        final sent = await _pumpHost(tester, 'TURN_GUESSING_TIMER');
+        expect(find.byKey(const Key('countdown')), findsOneWidget);
+        expect(_enabled(tester, 'Sí'), isTrue);
+        for (final l in ['Sí', 'Parcial', 'No']) {
+          await tester.tap(find.text(l));
+          await tester.pump();
+        }
+        expect(sent, [
+          'host:grade_turn {"grade":"YES"}',
+          'host:grade_turn {"grade":"PARTIAL"}',
+          'host:grade_turn {"grade":"NO"}',
+        ]);
+      },
+    );
 
-    testWidgets('HOST_GRADING: Sí/Parcial/No emiten host:grade_turn', (
+    testWidgets('GUESSING: al vencer el tiempo quedan deshabilitados', (
       tester,
     ) async {
-      final sent = await _pumpHost(
+      await _pumpHost(
         tester,
-        'HOST_GRADING',
-        turnOverrides: {'timerEndsAt': null, 'selectedSlotIndex': 1},
+        'TURN_GUESSING_TIMER',
+        turnOverrides: {'timerEndsAt': 1700000000000},
       );
       for (final l in ['Sí', 'Parcial', 'No']) {
-        await tester.tap(find.text(l));
-        await tester.pump();
+        expect(_enabled(tester, l), isFalse, reason: l);
       }
-      expect(sent, [
-        'host:grade_turn {"grade":"YES"}',
-        'host:grade_turn {"grade":"PARTIAL"}',
-        'host:grade_turn {"grade":"NO"}',
-      ]);
+    });
+
+    testWidgets('TEAM_PLACEMENT: el host espera; ve la línea del activo', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        'TEAM_PLACEMENT',
+        turnOverrides: {'timerEndsAt': null},
+      );
+      expect(find.text('El equipo está colocando la canción…'), findsOneWidget);
+      expect(find.text('Sí'), findsNothing);
+      expect(find.text('Línea del tiempo de Team t1'), findsOneWidget);
     });
 
     testWidgets('HOST_BONUS_GRADING: álbum visible y Aprobar/Rechazar', (

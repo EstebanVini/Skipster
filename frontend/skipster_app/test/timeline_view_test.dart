@@ -39,78 +39,106 @@ Future<List<int>> _pump(
 }
 
 void main() {
-  const cases = <(List<int>, List<String>)>[
-    ([1998], ['Antes de 1998', 'Después de 1998']),
-    ([1998, 2012], ['Antes de 1998', 'Entre 1998 y 2012', 'Después de 2012']),
-    (
-      [1970, 1985, 1998, 2012, 2020],
-      [
-        'Antes de 1970',
-        'Entre 1970 y 1985',
-        'Entre 1985 y 1998',
-        'Entre 1998 y 2012',
-        'Entre 2012 y 2020',
-        'Después de 2020',
-      ],
-    ),
-  ];
-
-  for (final (years, labels) in cases) {
-    testWidgets('${years.length} cartas: etiquetas e índice emitido', (
-      tester,
-    ) async {
-      final taps = await _pump(tester, years);
-      for (final l in labels) {
-        expect(find.text(l), findsOneWidget, reason: l);
-      }
-      expect(find.text('+ Colocar aquí'), findsNWidgets(labels.length));
-      for (var i = 0; i < labels.length; i++) {
-        await tester.tap(find.byKey(Key('slot-$i')));
-      }
-      expect(taps, List.generate(labels.length, (i) => i));
-      // Tocar el texto de la etiqueta también emite su índice.
-      taps.clear();
-      await tester.tap(find.text(labels.last));
-      expect(taps, [labels.length - 1]);
-    });
+  for (final n in [1, 2, 5]) {
+    testWidgets(
+      '$n cartas: tocar una tarjeta abre Antes/Después con sus huecos',
+      (tester) async {
+        final years = [for (var i = 0; i < n; i++) 1970 + i * 10];
+        final taps = await _pump(tester, years);
+        expect(find.text('Colocar aquí'), findsNothing);
+        expect(find.text('Antes'), findsNothing);
+        for (var i = 0; i < n; i++) {
+          await tester.tap(find.byKey(Key('card-$i')));
+          await tester.pump();
+          // Solo una tarjeta con flechas abiertas.
+          expect(find.text('Antes'), findsOneWidget);
+          expect(find.text('Después'), findsOneWidget);
+          await tester.tap(find.byKey(Key('before-$i')));
+          await tester.pump();
+          await tester.tap(find.byKey(Key('card-$i')));
+          await tester.pump();
+          await tester.tap(find.byKey(Key('after-$i')));
+          await tester.pump();
+        }
+        expect(taps, [
+          for (var i = 0; i < n; i++) ...[i, i + 1],
+        ]);
+      },
+    );
   }
 
-  testWidgets('sin cartas hay un solo hueco', (tester) async {
+  testWidgets('abrir otra tarjeta cierra la anterior; tocar de nuevo cierra', (
+    tester,
+  ) async {
+    await _pump(tester, [1990, 2000]);
+    await tester.tap(find.byKey(const Key('card-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('card-1')));
+    await tester.pump();
+    expect(find.byKey(const Key('before-0')), findsNothing);
+    expect(find.byKey(const Key('before-1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('card-1')));
+    await tester.pump();
+    expect(find.text('Antes'), findsNothing);
+  });
+
+  testWidgets('línea vacía: un único botón Colocar aquí (hueco 0)', (
+    tester,
+  ) async {
     final taps = await _pump(tester, []);
-    await tester.tap(find.text('Primera carta'));
+    expect(find.text('Colocar aquí'), findsOneWidget);
+    await tester.tap(find.text('Colocar aquí'));
     expect(taps, [0]);
   });
 
-  testWidgets('no interactivo: sin botones; marca el hueco elegido', (
-    tester,
-  ) async {
-    final taps = await _pump(
-      tester,
-      [1998, 2012],
-      interactive: false,
-      selected: 1,
+  testWidgets(
+    'no interactivo: sin botones ni flechas; marca el hueco elegido',
+    (tester) async {
+      final taps = await _pump(
+        tester,
+        [1998, 2012],
+        interactive: false,
+        selected: 1,
+      );
+      await tester.tap(find.byKey(const Key('card-0')));
+      await tester.pump();
+      expect(find.text('Colocar aquí'), findsNothing);
+      expect(find.text('Antes'), findsNothing);
+      expect(find.text('Elegido: Entre 1998 y 2012'), findsOneWidget);
+      expect(taps, isEmpty);
+    },
+  );
+
+  for (final width in [360.0, 1000.0]) {
+    testWidgets(
+      '12 cartas a ${width.toInt()} px: fluye en filas sin desbordes',
+      (tester) async {
+        final years = [for (var i = 0; i < 12; i++) 1960 + i * 5];
+        await _pump(tester, years, width: width);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('card-5')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final tops = {
+          for (var i = 0; i < 12; i++)
+            tester.getTopLeft(find.byKey(Key('card-$i'))).dy.round(),
+        };
+        if (width < 400) {
+          expect(tops.length, greaterThan(1)); // varias filas
+        } else {
+          expect(
+            tops.length,
+            lessThanOrEqualTo(2),
+          ); // pantalla ancha: pocas filas
+        }
+        for (var i = 0; i < 12; i++) {
+          final r = tester.getRect(find.byKey(Key('card-$i')));
+          expect(r.left, greaterThanOrEqualTo(0));
+          expect(r.right, lessThanOrEqualTo(width));
+        }
+      },
     );
-    expect(find.text('+ Colocar aquí'), findsNothing);
-    expect(find.text('Elegido: Entre 1998 y 2012'), findsOneWidget);
-    expect(taps, isEmpty);
-  });
-
-  testWidgets('ancho: la línea es horizontal; angosto: vertical', (
-    tester,
-  ) async {
-    await _pump(tester, [1998, 2012], width: 1000);
-    expect(find.byType(TimelineView), findsOneWidget);
-    final wide =
-        tester.getTopLeft(find.byKey(const Key('slot-0'))).dy ==
-        tester.getTopLeft(find.byKey(const Key('slot-2'))).dy;
-    expect(wide, isTrue);
-
-    await _pump(tester, [1998, 2012], width: 400);
-    final narrow =
-        tester.getTopLeft(find.byKey(const Key('slot-2'))).dy >
-        tester.getTopLeft(find.byKey(const Key('slot-0'))).dy;
-    expect(narrow, isTrue);
-  });
+  }
 
   testWidgets('carta nueva hace stamp y la línea termina en reposo', (
     tester,

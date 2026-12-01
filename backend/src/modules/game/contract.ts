@@ -11,6 +11,9 @@
  *  - `timerEndsAt` y `serverNow` salen como epoch en milisegundos.
  *  - `winnerTeamIds: string[]` en lugar de `winnerTeamId` para representar empates.
  *  - Evento extra `host:kick_team { roomCode, teamId }` (solo en LOBBY) para sacar equipos intrusos.
+ *  - Eventos extra solo en LOBBY: `host:update_settings { roomCode, turnTimerSeconds }` y `host:cancel_room { roomCode }`
+ *    (esta última avisa a los equipos con `room:error` `ROOM_CANCELLED` y borra la sala).
+ *  - Flujo del turno: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → (grade_turn | timer expira ⇒ NO) TEAM_PLACEMENT → select_slot.
  */
 import { z } from "zod";
 
@@ -18,7 +21,7 @@ export type Status =
   | "LOBBY"
   | "TURN_AUDIO_PLAYBACK"
   | "TURN_GUESSING_TIMER"
-  | "HOST_GRADING"
+  | "TEAM_PLACEMENT"
   | "BONUS_DECISION"
   | "HOST_BONUS_GRADING"
   | "TURN_SUMMARY"
@@ -28,7 +31,7 @@ export type Grade = "YES" | "PARTIAL" | "NO";
 export const settingsObject = z.object({
   targetTimelineLength: z.int().min(2).max(50).default(10),
   turnTimerSeconds: z.int().min(10).max(300).default(30),
-  initialCards: z.int().min(0).max(3).default(1),
+  initialCards: z.int().min(0).max(3).default(0),
   bonusOnPartial: z.boolean().default(false),
   pointsExact: z.int().min(0).max(1000).default(100),
   pointsPartial: z.int().min(0).max(1000).default(50),
@@ -131,5 +134,7 @@ export const payloads = {
   "host:grade_bonus": z.object({ roomCode, approved: z.boolean() }),
   "host:next_turn": z.object({ roomCode }),
   "host:kick_team": z.object({ roomCode, teamId: z.uuid() }),
+  "host:update_settings": z.object({ roomCode, turnTimerSeconds: z.int().min(10).max(300) }),
+  "host:cancel_room": z.object({ roomCode }),
 } as const;
 export type ClientEvent = keyof typeof payloads;

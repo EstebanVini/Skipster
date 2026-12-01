@@ -35,7 +35,11 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
         // El servicio quedó desconectado y detenido: se descarta para que /join (o Home)
         // cree uno nuevo. Se invalida tras navegar y con el container, que sobrevive al widget.
         final container = ProviderScope.containerOf(context);
-        context.go(role == SessionRole.host ? '/' : '/join/$code');
+        context.go(
+          role == SessionRole.host || notice.code == 'ROOM_CANCELLED'
+              ? '/'
+              : '/join/$code',
+        );
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => container.invalidate(socketServiceProvider(roomKey)),
         );

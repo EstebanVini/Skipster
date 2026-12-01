@@ -13,8 +13,8 @@ function everyState(): Match[] {
   states.push(m);
   for (const a of [
     { type: "EMBED_CLOSED" },
-    { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 },
     { type: "GRADE_TURN", grade: "YES" },
+    { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 },
     { type: "BONUS_DECISION", teamId: "A", attempt: true },
     { type: "GRADE_BONUS", approved: true },
   ] as const) {
@@ -38,7 +38,7 @@ test("la vista de equipo nunca filtra la canción activa antes de TURN_SUMMARY",
         // Con el id se podría abrir el track en Spotify y leer el álbum.
         assert.ok(!json.includes(`"spotifyId":"${SECRET.spotifyId}"`), `${m.status}: spotifyId filtrado`);
       }
-      if (m.status === "TURN_AUDIO_PLAYBACK" || m.status === "TURN_GUESSING_TIMER" || m.status === "HOST_GRADING") {
+      if (m.status === "TURN_AUDIO_PLAYBACK" || m.status === "TURN_GUESSING_TIMER" || m.status === "TEAM_PLACEMENT") {
         for (const secret of [SECRET.spotifyId, SECRET.title, SECRET.artist, `"releaseYear":${SECRET.releaseYear}`]) {
           assert.ok(!json.includes(secret), `${m.status}: ${secret} filtrado`);
         }

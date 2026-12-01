@@ -9,6 +9,7 @@ import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/providers.dart';
 import '../../core/session_store.dart';
+import '../home/settings_editor.dart' show StepperRow;
 import '../../models/models.dart';
 import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
@@ -146,6 +147,14 @@ class _HostLobbyBody extends ConsumerWidget {
         const SizedBox(height: 16),
         Text('Ajustes', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
+        StepperRow(
+          label: 'Segundos por turno',
+          value: state.settings.turnTimerSeconds,
+          min: 10,
+          max: 300,
+          step: 5,
+          onChanged: (v) => guarded(context, () => service.updateTurnTimer(v)),
+        ),
         _SettingsChips(settings: state.settings),
         const SizedBox(height: 24),
         _StartButton(
@@ -160,6 +169,43 @@ class _HostLobbyBody extends ConsumerWidget {
               textAlign: TextAlign.center,
             ),
           ),
+        const SizedBox(height: 16),
+        TextButton.icon(
+          icon: const Icon(Icons.cancel_outlined),
+          label: const Text('Cancelar sala'),
+          style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+          onPressed: () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('¿Cancelar la sala?'),
+                content: const Text(
+                  'Se cerrará para todos los equipos y no se podrá recuperar.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Volver'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(96, 44),
+                    ),
+                    child: const Text('Cancelar sala'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true || !context.mounted) return;
+            final store = ref.read(sessionStoreProvider);
+            final router = GoRouter.of(context);
+            final done = await guarded(context, service.cancelRoom);
+            if (!done) return;
+            await store.clear(SessionRole.host, state.roomCode);
+            router.go('/');
+          },
+        ),
       ],
     );
   }
@@ -216,7 +262,6 @@ class _SettingsChips extends StatelessWidget {
     final s = settings;
     final items = [
       '${s.targetTimelineLength} cartas para ganar',
-      '${s.turnTimerSeconds} s por turno',
       '${s.initialCards} cartas iniciales',
       'Sí +${s.pointsExact}',
       'Parcial +${s.pointsPartial}',

@@ -398,6 +398,61 @@ void main() {
     expect(service.joined.value, isTrue);
     service.dispose();
   });
+
+  test(
+    'updateTurnTimer y cancelRoom emiten con roomCode y propagan errores',
+    () async {
+      final store = await _store(
+        session: const Session(
+          role: SessionRole.host,
+          roomCode: _code,
+          token: _token,
+        ),
+      );
+      final t = FakeTransport();
+      final service = _service(t, store, SessionRole.host)..connect();
+      t.serverConnect();
+      await pumpEventQueue();
+
+      await service.updateTurnTimer(45);
+      expect(t.emitted.last.event, 'host:update_settings');
+      expect(t.emitted.last.data, {'roomCode': _code, 'turnTimerSeconds': 45});
+
+      t.acks['host:cancel_room'] = {
+        'ok': false,
+        'code': 'INVALID_STATE',
+        'message': 'Solo en el lobby',
+      };
+      await expectLater(service.cancelRoom(), throwsA(isA<AppException>()));
+      t.acks.remove('host:cancel_room');
+      await service.cancelRoom();
+      expect(t.emitted.last.event, 'host:cancel_room');
+      expect(t.emitted.last.data, {'roomCode': _code});
+      service.dispose();
+    },
+  );
+
+  test('ROOM_CANCELLED termina la sesión, borra el store y avisa', () async {
+    final store = await _store(
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
+    );
+    final t = FakeTransport();
+    final service = _service(t, store, SessionRole.team)..connect();
+    t.serverConnect();
+    await pumpEventQueue();
+    final notice = service.notices.first;
+    t.serverEmit('room:error', {'code': 'ROOM_CANCELLED', 'message': 'x'});
+    final n = await notice;
+    expect(n.code, 'ROOM_CANCELLED');
+    expect(n.endsSession, isTrue);
+    expect(n.message, 'El host canceló la sala');
+    expect(store.read(SessionRole.team, _code), isNull);
+    service.dispose();
+  });
 }
 
 class _ThrowingOnce extends FakeTransport {

@@ -32,13 +32,30 @@ class _SpotifyEmbedPlayerState extends State<SpotifyEmbedPlayer> {
         ..setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: (r) =>
-                Uri.tryParse(r.url)?.host.endsWith('spotify.com') ?? false
+                r.url == 'about:blank' ||
+                    (Uri.tryParse(r.url)?.host.endsWith('spotify.com') ?? false)
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent,
           ),
         )
         ..loadRequest(uri);
     }
+  }
+
+  @override
+  void didUpdateWidget(SpotifyEmbedPlayer old) {
+    super.didUpdateWidget(old);
+    if (old.spotifyId == widget.spotifyId) return;
+    // Skip con el modal abierto: carga la canción nueva (o corta la anterior si no es reproducible).
+    final uri = spotifyEmbedUri(widget.spotifyId);
+    _controller?.loadRequest(uri ?? Uri.parse('about:blank'));
+  }
+
+  @override
+  void dispose() {
+    // Detiene el audio al cerrar el modal.
+    _controller?.loadRequest(Uri.parse('about:blank'));
+    super.dispose();
   }
 
   @override

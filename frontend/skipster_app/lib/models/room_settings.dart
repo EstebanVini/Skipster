@@ -3,7 +3,7 @@ final class RoomSettings {
   const RoomSettings({
     this.targetTimelineLength = 10,
     this.turnTimerSeconds = 30,
-    this.initialCards = 1,
+    this.initialCards = 0,
     this.bonusOnPartial = false,
     this.pointsExact = 100,
     this.pointsPartial = 50,

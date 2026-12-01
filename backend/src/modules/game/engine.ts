@@ -12,6 +12,7 @@ export type Action =
   | { type: "SET_TEAM_SOCKET"; teamId: string; socketId: string | null }
   | { type: "JOIN_TEAM"; teamId: string; name: string; reconnectToken: string; socketId: string | null }
   | { type: "KICK_TEAM"; teamId: string }
+  | { type: "UPDATE_SETTINGS"; turnTimerSeconds: number }
   | { type: "UPDATE_TEAM"; teamId: string; players: Player[] }
   | { type: "TOGGLE_READY"; teamId: string; isReady: boolean }
   /** `deck` ya barajado por el llamador. */
@@ -129,6 +130,11 @@ export function apply(match: Match, action: Action, now: Date): Result {
       return { ok: true, match: m };
     }
 
+    case "UPDATE_SETTINGS":
+      if (!expect("LOBBY")) return wrongState();
+      m.settings.turnTimerSeconds = action.turnTimerSeconds;
+      return { ok: true, match: m };
+
     case "UPDATE_TEAM": {
       if (!expect("LOBBY")) return wrongState();
       const t = team(action.teamId);
@@ -184,37 +190,39 @@ export function apply(match: Match, action: Action, now: Date): Result {
       return { ok: true, match: m };
     }
 
-    case "SELECT_SLOT":
-      if (!expect("TURN_GUESSING_TIMER") || !turn || !activeTeam) return wrongState();
-      if (activeTeam.teamId !== action.teamId) return notYourTurn();
-      if (action.slotIndex > activeTeam.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
-      turn.selectedSlotIndex = action.slotIndex;
+    case "GRADE_TURN":
+      // El host califica mientras corre el timer; calificar lo detiene.
+      if (!expect("TURN_GUESSING_TIMER") || !turn?.timerEndsAt) return wrongState();
+      // Una calificación que llega tras vencer el tiempo (antes de que corra TIMER_EXPIRED) cuenta como NO.
+      turn.hostGrade = now.getTime() >= turn.timerEndsAt.getTime() ? "NO" : action.grade;
       turn.timerEndsAt = null;
-      m.status = "HOST_GRADING";
+      m.status = "TEAM_PLACEMENT";
       return { ok: true, match: m };
 
     case "TIMER_EXPIRED":
       if (!expect("TURN_GUESSING_TIMER") || !turn?.timerEndsAt) return wrongState();
       // setTimeout puede adelantarse ~1 ms; una expiración vieja/prematura se ignora.
       if (now.getTime() + 100 < turn.timerEndsAt.getTime()) return fail("TIMER_NOT_EXPIRED", "El tiempo aún no termina");
+      turn.hostGrade = "NO";
       turn.timerEndsAt = null;
-      m.status = "HOST_GRADING";
+      m.status = "TEAM_PLACEMENT";
       return { ok: true, match: m };
 
-    case "GRADE_TURN": {
-      if (!expect("HOST_GRADING") || !turn?.track || !activeTeam) return wrongState();
+    case "SELECT_SLOT": {
+      if (!expect("TEAM_PLACEMENT") || !turn?.track || !turn.hostGrade || !activeTeam) return wrongState();
+      if (activeTeam.teamId !== action.teamId) return notYourTurn();
+      if (action.slotIndex > activeTeam.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
       const s = m.settings;
-      const correct =
-        turn.selectedSlotIndex !== null && isSlotCorrect(activeTeam.timeline, turn.selectedSlotIndex, turn.track.releaseYear);
-      turn.hostGrade = action.grade;
+      const correct = isSlotCorrect(activeTeam.timeline, action.slotIndex, turn.track.releaseYear);
+      turn.selectedSlotIndex = action.slotIndex;
       turn.timelineCorrect = correct;
       if (!correct) {
         m.status = "TURN_SUMMARY";
         return { ok: true, match: m };
       }
-      activeTeam.timeline.splice(turn.selectedSlotIndex!, 0, toCard(turn.track));
-      activeTeam.score += { YES: s.pointsExact, PARTIAL: s.pointsPartial, NO: s.pointsTimelineOnly }[action.grade];
-      const bonus = action.grade === "YES" || (action.grade === "PARTIAL" && s.bonusOnPartial);
+      activeTeam.timeline.splice(action.slotIndex, 0, toCard(turn.track));
+      activeTeam.score += { YES: s.pointsExact, PARTIAL: s.pointsPartial, NO: s.pointsTimelineOnly }[turn.hostGrade];
+      const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
       m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
       return { ok: true, match: m };
     }
@@ -235,7 +243,10 @@ export function apply(match: Match, action: Action, now: Date): Result {
       return { ok: true, match: m };
 
     case "NEXT_TURN": {
-      if (!expect("TURN_SUMMARY") || !turn) return wrongState();
+      // ponytail: salida de emergencia si el equipo activo se fue en plena colocación; sin timer propio.
+      const stuck = expect("TEAM_PLACEMENT") && activeTeam?.socketId === null;
+      if (!(expect("TURN_SUMMARY") || stuck) || !turn) return wrongState();
+      if (stuck) turn.timelineCorrect = false;
       const winner = m.teams.find((t) => t.timeline.length >= m.settings.targetTimelineLength);
       if (winner) {
         m.status = "GAME_OVER";

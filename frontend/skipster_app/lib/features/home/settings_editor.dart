@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/models.dart';
 
-/// Ajustes de sala. El backend solo los acepta al crear la sala (no hay evento para editarlos en el lobby).
+/// Ajustes de sala al crearla (el tiempo por turno también se edita en el lobby del host).
 class SettingsEditor extends StatelessWidget {
   const SettingsEditor({
     super.key,
@@ -20,7 +20,7 @@ class SettingsEditor extends StatelessWidget {
     final s = settings;
     return Column(
       children: [
-        _StepperRow(
+        StepperRow(
           label: 'Cartas para ganar',
           value: s.targetTimelineLength,
           min: 2,
@@ -32,7 +32,7 @@ class SettingsEditor extends StatelessWidget {
             ),
           ),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Segundos por turno',
           value: s.turnTimerSeconds,
           min: 10,
@@ -40,7 +40,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(turnTimerSeconds: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Cartas iniciales',
           value: s.initialCards,
           min: 0,
@@ -54,7 +54,7 @@ class SettingsEditor extends StatelessWidget {
           onChanged: (v) => onChanged(s.copyWith(bonusOnPartial: v)),
         ),
         const Divider(),
-        _StepperRow(
+        StepperRow(
           label: 'Puntos: acierto (Sí)',
           value: s.pointsExact,
           min: 0,
@@ -62,7 +62,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(pointsExact: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Puntos: Parcial',
           value: s.pointsPartial,
           min: 0,
@@ -70,7 +70,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(pointsPartial: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Puntos: solo línea del tiempo',
           value: s.pointsTimelineOnly,
           min: 0,
@@ -78,7 +78,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(pointsTimelineOnly: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Penalización por Skip',
           value: s.pointsSkipPenalty,
           min: -1000,
@@ -86,7 +86,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(pointsSkipPenalty: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Puntos: bono acertado',
           value: s.pointsBonusWin,
           min: 0,
@@ -94,7 +94,7 @@ class SettingsEditor extends StatelessWidget {
           step: 5,
           onChanged: (v) => onChanged(s.copyWith(pointsBonusWin: v)),
         ),
-        _StepperRow(
+        StepperRow(
           label: 'Puntos: bono fallado',
           value: s.pointsBonusFail,
           min: -1000,
@@ -107,8 +107,9 @@ class SettingsEditor extends StatelessWidget {
   }
 }
 
-class _StepperRow extends StatelessWidget {
-  const _StepperRow({
+class StepperRow extends StatelessWidget {
+  const StepperRow({
+    super.key,
     required this.label,
     required this.value,
     required this.min,

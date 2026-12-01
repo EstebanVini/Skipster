@@ -1,7 +1,7 @@
 Map<String, Object?> settings() => {
   'targetTimelineLength': 10,
   'turnTimerSeconds': 30,
-  'initialCards': 1,
+  'initialCards': 0,
   'bonusOnPartial': false,
   'pointsExact': 100,
   'pointsPartial': 50,

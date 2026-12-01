@@ -10,7 +10,7 @@ void main() {
         'LOBBY',
         'TURN_AUDIO_PLAYBACK',
         'TURN_GUESSING_TIMER',
-        'HOST_GRADING',
+        'TEAM_PLACEMENT',
         'BONUS_DECISION',
         'HOST_BONUS_GRADING',
         'TURN_SUMMARY',

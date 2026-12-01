@@ -11,7 +11,7 @@ import { hitLimit } from "../../middlewares/rateLimit.js";
 import { getPlayableTracks } from "../music/playlistService.js";
 import { payloads, type ClientEvent, type Match, type TurnTrack } from "./contract.js";
 import { apply, type Action } from "./engine.js";
-import { findMatch, matches, saveMatch } from "./match.model.js";
+import { deleteMatch, findMatch, matches, saveMatch } from "./match.model.js";
 import { toHostView, toTeamView } from "./sanitize.js";
 
 interface SocketData {
@@ -205,6 +205,22 @@ export function createGameServer(io: Server) {
     const teamId = data.teamId ?? "";
     if (!needsHost && "teamId" in p && p.teamId !== undefined && p.teamId !== teamId) throw new GameError("FORBIDDEN", "Equipo incorrecto");
 
+    if (event === "host:cancel_room") {
+      const teamIds = await enqueue(roomCode, async () => {
+        const m = await findMatch(roomCode);
+        if (!m) throw new GameError("ROOM_NOT_FOUND", "La sala no existe");
+        if (m.status !== "LOBBY") throw new GameError("INVALID_STATE", "Esa acción no está disponible en este momento");
+        await deleteMatch(roomCode);
+        return m.teams.map((t) => t.teamId);
+      });
+      clearTimeout(timers.get(roomCode));
+      timers.delete(roomCode);
+      for (const id of teamIds) io.to(teamRoom(roomCode, id)).emit("room:error", { code: "ROOM_CANCELLED", message: "El host canceló la sala" });
+      ack?.({ ok: true });
+      io.in(roomCode).disconnectSockets(true);
+      return;
+    }
+
     const actions: Record<string, (m: Match) => Action | Promise<Action>> = {
       "lobby:update_team": (m) => ({
         type: "UPDATE_TEAM",
@@ -226,6 +242,7 @@ export function createGameServer(io: Server) {
       "host:grade_bonus": () => ({ type: "GRADE_BONUS", approved: p.approved as boolean }),
       "host:next_turn": () => ({ type: "NEXT_TURN" }),
       "host:kick_team": () => ({ type: "KICK_TEAM", teamId: p.teamId as string }),
+      "host:update_settings": () => ({ type: "UPDATE_SETTINGS", turnTimerSeconds: p.turnTimerSeconds as number }),
     };
     await mutate(roomCode, actions[event]!);
     if (event === "host:kick_team") {

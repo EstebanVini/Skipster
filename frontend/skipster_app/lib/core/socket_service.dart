@@ -222,9 +222,13 @@ class SocketService {
   Future<void> _endSession(String code, String message) async {
     _stopped = true;
     _retry?.cancel();
-    await store.clear(role, roomCode);
-    _notify(SocketNotice(code, message, endsSession: true));
-    transport.disconnect();
+    try {
+      await store.clear(role, roomCode);
+    } finally {
+      // Aunque falle el borrado, la UI debe enterarse y el socket cerrarse.
+      _notify(SocketNotice(code, message, endsSession: true));
+      transport.disconnect();
+    }
   }
 
   void _onState(Object? data) {
@@ -253,6 +257,8 @@ class SocketService {
     switch (code) {
       case 'KICKED':
         unawaited(_endSession(code, message));
+      case 'ROOM_CANCELLED':
+        unawaited(_endSession(code, 'El host canceló la sala'));
       case 'SESSION_REPLACED':
         // El servidor corta el socket: no re-unirse o dos pestañas se expulsarían en bucle.
         // La sesión guardada se conserva: pertenece a la otra pestaña.
@@ -303,6 +309,13 @@ class SocketService {
     }
     await _emit(event, {'roomCode': roomCode, ...data});
   }
+
+  /// Cambia los segundos por turno (solo host, solo en LOBBY).
+  Future<void> updateTurnTimer(int seconds) =>
+      send('host:update_settings', {'turnTimerSeconds': seconds});
+
+  /// Cancela la sala (solo host, solo en LOBBY).
+  Future<void> cancelRoom() => send('host:cancel_room');
 
   /// No emite con el transporte caído: socket.io lo dejaría en buffer y se enviaría
   /// al reconectar aunque ya hayamos dado TIMEOUT (equipo huérfano).

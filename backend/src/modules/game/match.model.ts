@@ -21,6 +21,10 @@ export async function findMatch(roomCode: string): Promise<Match | null> {
   return matches().findOne({ roomCode }, { projection: { _id: 0 } });
 }
 
+export async function deleteMatch(roomCode: string) {
+  await matches().deleteOne({ roomCode });
+}
+
 export async function saveMatch(m: Match) {
   await matches().replaceOne({ roomCode: m.roomCode }, m);
 }
