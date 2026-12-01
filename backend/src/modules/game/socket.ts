@@ -9,8 +9,8 @@ import { env } from "../../config/env.js";
 import { AppError as GameError } from "../../middlewares/errors.js";
 import { hitLimit } from "../../middlewares/rateLimit.js";
 import { getPlayableTracks } from "../music/playlistService.js";
-import { payloads, type ClientEvent, type Match, type TurnTrack } from "./contract.js";
-import { apply, type Action } from "./engine.js";
+import { payloads, type ClientEvent, type DeckTrack, type Match } from "./contract.js";
+import { apply, nextTeamName, type Action } from "./engine.js";
 import { deleteMatch, findMatch, matches, saveMatch } from "./match.model.js";
 import { toHostView, toTeamView } from "./sanitize.js";
 
@@ -84,20 +84,29 @@ export function createGameServer(io: Server) {
     });
   }
 
+  /**
+   * Un solo timer por sala según el estado: TURN_GUESSING_TIMER → TIMER_EXPIRED; STEAL_WINDOW → STEAL_EXPIRED.
+   * Se llama tras cada mutación, así que cualquier cambio de estado (steal a tiempo, grade...) limpia el timer previo.
+   */
   function syncTimer(m: Match) {
     clearTimeout(timers.get(m.roomCode));
     timers.delete(m.roomCode);
     const endsAt = m.currentTurn?.timerEndsAt;
-    if (m.status !== "TURN_GUESSING_TIMER" || !endsAt) return;
+    if (!endsAt) return;
+    const expire: Action | null =
+      m.status === "TURN_GUESSING_TIMER" ? { type: "TIMER_EXPIRED" } : m.status === "STEAL_WINDOW" ? { type: "STEAL_EXPIRED" } : null;
+    if (!expire) return;
     const delay = Math.max(0, endsAt.getTime() - Date.now());
     timers.set(
       m.roomCode,
       setTimeout(() => {
         timers.delete(m.roomCode);
-        mutate(m.roomCode, () => ({ type: "TIMER_EXPIRED" }))
-          .then(() => io.to(m.roomCode).emit("timer:expired", { roomCode: m.roomCode }))
+        mutate(m.roomCode, () => expire)
+          .then(() => {
+            if (expire.type === "TIMER_EXPIRED") io.to(m.roomCode).emit("timer:expired", { roomCode: m.roomCode });
+          })
           .catch((err: unknown) => {
-            // Si el equipo ya bloqueó su slot o usó Skip, la expiración simplemente ya no aplica.
+            // Si el equipo ya bloqueó su slot, usó Skip o alguien robó a tiempo, la expiración ya no aplica.
             if (err instanceof GameError && (err.code === "INVALID_STATE" || err.code === "ROOM_NOT_FOUND")) return;
             // Cualquier otro fallo (reloj, Mongo caído) no puede dejar la sala atascada: re-leer y reprogramar.
             console.error("[timer]", err);
@@ -112,7 +121,7 @@ export function createGameServer(io: Server) {
     );
   }
 
-  async function buildDeck(m: Match): Promise<TurnTrack[]> {
+  async function buildDeck(m: Match): Promise<DeckTrack[]> {
     const ownerOf = new Map<string, string>();
     for (const t of m.teams) for (const p of t.players) for (const id of p.playlistIds) if (!ownerOf.has(id)) ownerOf.set(id, p.name);
     const tracks = await getPlayableTracks([...ownerOf.keys()]);
@@ -121,9 +130,13 @@ export function createGameServer(io: Server) {
       const j = randomInt(i + 1);
       [tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!];
     }
+    // Equipos dueños de cada playlist (para deckMode OWN / INVERTED). Solo servidor.
+    const teamsOf = new Map<string, string[]>();
+    for (const t of m.teams) for (const p of t.players) for (const id of p.playlistIds) teamsOf.set(id, [...new Set([...(teamsOf.get(id) ?? []), t.teamId])]);
     return tracks.map(({ playlistIds, ...card }) => ({
       ...card,
       sourcePlaylistOwner: ownerOf.get(playlistIds[0] ?? "") ?? null,
+      ownerTeamIds: [...new Set(playlistIds.flatMap((id) => teamsOf.get(id) ?? []))],
     }));
   }
 
@@ -180,7 +193,6 @@ export function createGameServer(io: Server) {
       if (!current) throw new GameError("ROOM_NOT_FOUND", "La sala no existe");
       // Token desconocido (equipo expulsado o sala recreada): el cliente debe borrar su sesión guardada.
       if (reconnectToken && !existing) throw new GameError("INVALID_TOKEN", "Tu sesión ya no es válida; únete de nuevo");
-      if (!existing && !teamName) throw new GameError("INVALID_INPUT", "Escribe el nombre de tu equipo");
       const teamId = existing?.teamId ?? randomUUID();
       const token = existing?.reconnectToken ?? randomUUID();
       let previous: string | null = null;
@@ -189,7 +201,7 @@ export function createGameServer(io: Server) {
         previous = m.teams.find((t) => t.teamId === teamId)?.socketId ?? null;
         return existing
           ? { type: "SET_TEAM_SOCKET", teamId, socketId: socket.id }
-          : { type: "JOIN_TEAM", teamId, name: teamName!, reconnectToken: token, socketId: socket.id };
+          : { type: "JOIN_TEAM", teamId, name: teamName ?? nextTeamName(m.teams), reconnectToken: token, socketId: socket.id };
       });
       bind(socket, roomCode, "team", previous, teamId);
       const m = await findMatch(roomCode);
@@ -235,6 +247,7 @@ export function createGameServer(io: Server) {
       "lobby:toggle_ready": () => ({ type: "TOGGLE_READY", teamId, isReady: p.isReady as boolean }),
       "game:start": async (m) => ({ type: "START", deck: await buildDeck(m) }),
       "host:embed_closed": () => ({ type: "EMBED_CLOSED" }),
+      "team:buzz": () => ({ type: "BUZZ", teamId }),
       "team:use_skip": () => ({ type: "USE_SKIP", teamId }),
       "team:select_slot": () => ({ type: "SELECT_SLOT", teamId, slotIndex: p.slotIndex as number }),
       "host:grade_turn": () => ({ type: "GRADE_TURN", grade: p.grade as "YES" | "PARTIAL" | "NO" }),
@@ -244,7 +257,7 @@ export function createGameServer(io: Server) {
       "host:grade_steal": () => ({ type: "GRADE_STEAL", approved: p.approved as boolean }),
       "host:next_turn": () => ({ type: "NEXT_TURN" }),
       "host:kick_team": () => ({ type: "KICK_TEAM", teamId: p.teamId as string }),
-      "host:update_settings": () => ({ type: "UPDATE_SETTINGS", turnTimerSeconds: p.turnTimerSeconds as number }),
+      "host:update_settings": () => ({ type: "UPDATE_SETTINGS", settings: p.settings as Record<string, unknown> }),
     };
     await mutate(roomCode, actions[event]!);
     if (event === "host:kick_team") {
@@ -287,11 +300,11 @@ export function createGameServer(io: Server) {
   return {
     /**
      * Al arrancar: nadie está conectado todavía (el apagado no escribe desconexiones) y se re-arman
-     * los timers de partidas que quedaron en TURN_GUESSING_TIMER.
+     * los timers de partidas que quedaron en TURN_GUESSING_TIMER o STEAL_WINDOW.
      */
     async recover() {
       await matches().updateMany({}, { $set: { hostSocketId: null, "teams.$[].socketId": null } });
-      for await (const m of matches().find({ status: "TURN_GUESSING_TIMER" }, { projection: { _id: 0 } })) syncTimer(m);
+      for await (const m of matches().find({ status: { $in: ["TURN_GUESSING_TIMER", "STEAL_WINDOW"] } }, { projection: { _id: 0 } })) syncTimer(m);
     },
     /** Detiene timers y espera las mutaciones en curso antes de cerrar las bases. */
     async close() {

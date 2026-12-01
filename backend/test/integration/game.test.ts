@@ -69,7 +69,7 @@ function track<T>(s: Socket, event: string) {
     until: (pred: (v: T) => boolean) =>
       new Promise<T>((res, rej) => {
         if (last && pred(last)) return res(last);
-        const t = setTimeout(() => rej(new Error(`timeout esperando ${event}`)), 5_000);
+        const t = setTimeout(() => rej(new Error(`timeout esperando ${event}`)), 8_000);
         waiters.push([pred, (v) => (clearTimeout(t), res(v))]);
       }),
   };
@@ -104,7 +104,7 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
   const res = await fetch(`${base}/api/rooms`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ settings: { targetTimelineLength: 2, initialCards: 1 } }),
+    body: JSON.stringify({ settings: { targetTimelineLength: 2, initialCards: 1, winCondition: "CARDS" } }),
   });
   const { roomCode, hostToken } = (await res.json()) as { roomCode: string; hostToken: string };
 
@@ -218,13 +218,13 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia STEAL_WINDOW", 
         status: "TURN_GUESSING_TIMER",
         teams: [0, 1].map((i) => ({
           teamId: `t${i}`, name: `ITEST t${i}`, socketId: null, reconnectToken: crypto.randomUUID(),
-          isReady: true, score: 0, players: [], timeline: [card],
+          isReady: true, score: 0, skips: 0, players: [], timeline: [card],
         })),
         currentTurn: {
           turnNumber: 1, activeTeamIndex: 0, track: { ...card, spotifyId: "y", sourcePlaylistOwner: null },
           skipUsed: false, selectedSlotIndex: null, timerEndsAt: new Date(Date.now() + 300),
           hostGrade: null, timelineCorrect: null, bonusAttempted: false, bonusApproved: null,
-          stealerTeamId: null, stealApproved: null,
+          stealerTeamId: null, stealApproved: null, stealSlotIndex: null, stealTimelineCorrect: null,
         },
       },
     },
@@ -234,7 +234,7 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia STEAL_WINDOW", 
   const after = await findMatch(roomCode);
   assert.equal(after?.status, "STEAL_WINDOW");
   assert.equal(after?.currentTurn?.hostGrade, "NO");
-  assert.equal(after?.currentTurn?.timerEndsAt, null);
+  assert.ok(after?.currentTurn?.timerEndsAt, "la ventana de robo trae su cuenta atrás");
 });
 
 async function newRoom() {
@@ -250,15 +250,23 @@ test("host:update_settings valida rol, rango y solo funciona en LOBBY", async ()
   const team = await client();
   await ack(team, "room:join_team", { roomCode, teamName: "ITEST ajustes" });
 
-  assert.equal((await ack(team, "host:update_settings", { roomCode, turnTimerSeconds: 60 })).code, "FORBIDDEN");
-  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 5 })).code, "INVALID_INPUT");
-  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 301 })).code, "INVALID_INPUT");
-  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 45.5 })).code, "INVALID_INPUT");
-  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 60 })).ok, true);
-  assert.equal((await hostState.until((v) => v.settings.turnTimerSeconds === 60)).settings.turnTimerSeconds, 60);
+  const upd = (settings: unknown, who = host) => ack(who, "host:update_settings", { roomCode, settings });
+  assert.equal((await upd({ turnTimerSeconds: 60 }, team)).code, "FORBIDDEN");
+  assert.equal((await upd({ turnTimerSeconds: 5 })).code, "INVALID_INPUT");
+  assert.equal((await upd({ turnTimerSeconds: 301 })).code, "INVALID_INPUT");
+  assert.equal((await upd({ turnTimerSeconds: 45.5 })).code, "INVALID_INPUT");
+  assert.equal((await upd({ gameMode: "NOPE" })).code, "INVALID_INPUT");
+  assert.equal((await upd({ initialCards: 3, targetTimelineLength: 2 })).code, "INVALID_INPUT");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: "x" })).code, "INVALID_INPUT");
+  assert.equal((await upd({ turnTimerSeconds: 60, gameMode: "TRIVIA", deckMode: "OWN", winCondition: "POINTS", targetPoints: 500, pointsStealCost: 10 })).ok, true);
+  const st = (await hostState.until((v) => v.settings.turnTimerSeconds === 60)).settings;
+  assert.deepEqual([st.gameMode, st.deckMode, st.winCondition, st.targetPoints, st.pointsStealCost, st.pointsExact], ["TRIVIA", "OWN", "POINTS", 500, 10, 100]);
+  assert.equal((await upd({ targetPoints: 900 })).ok, true); // fusiona: lo demás se conserva
+  assert.equal((await findMatch(roomCode))?.settings.turnTimerSeconds, 60);
+  assert.equal((await findMatch(roomCode))?.settings.targetPoints, 900);
 
   await matches().updateOne({ roomCode }, { $set: { status: "TURN_SUMMARY" } });
-  assert.equal((await ack(host, "host:update_settings", { roomCode, turnTimerSeconds: 90 })).code, "INVALID_STATE");
+  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { turnTimerSeconds: 90 } })).code, "INVALID_STATE");
   assert.equal((await findMatch(roomCode))?.settings.turnTimerSeconds, 60);
   await matches().deleteOne({ roomCode });
 });
@@ -295,6 +303,7 @@ test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
   const host = await client();
   const hostState = track<HostView>(host, "room:state_host");
   await ack(host, "room:join_host", { roomCode, hostToken });
+  await ack(host, "host:update_settings", { roomCode, settings: { pointsStealCost: 0 } });
   const teams = await Promise.all(
     ["ITEST Robo1", "ITEST Robo2"].map(async (teamName) => {
       const s = await client();
@@ -326,8 +335,97 @@ test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
   assert.equal(h.currentTurn!.stealerTeamId, thief.teamId);
   assert.equal((await ack(thief.s, "host:grade_steal", { roomCode, approved: true })).code, "FORBIDDEN");
   assert.equal((await ack(host, "host:grade_steal", { roomCode, approved: true })).ok, true);
+  await thief.state.until((v) => v.status === "STEAL_PLACEMENT");
+  assert.equal((await ack(thief.s, "team:select_slot", { roomCode, slotIndex: 0 })).ok, true);
   const summary = await thief.state.until((v) => v.status === "TURN_SUMMARY");
   assert.equal(summary.teams.find((t) => t.teamId === thief.teamId)!.score, 50);
   assert.ok(summary.currentTurn!.track);
   assert.deepEqual([...teams[0]!.leaks, ...teams[1]!.leaks], []);
+});
+
+test("join_team sin nombre asigna Equipo N y GET devuelve nextTeamName", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const get = async () => ((await (await fetch(`${base}/api/rooms/${roomCode}`)).json()) as { nextTeamName: string }).nextTeamName;
+  assert.equal(await get(), "Equipo 1");
+  const host = await client();
+  const hostState = track<HostView>(host, "room:state_host");
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  assert.equal((await ack(await client(), "room:join_team", { roomCode })).ok, true);
+  assert.equal(await get(), "Equipo 2");
+  assert.equal((await ack(await client(), "room:join_team", { roomCode })).ok, true);
+  assert.deepEqual((await hostState.until((v) => v.teams.length === 2)).teams.map((t) => t.name), ["Equipo 1", "Equipo 2"]);
+  await matches().deleteOne({ roomCode });
+});
+
+test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expiración automática", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const host = await client();
+  const hostState = track<HostView>(host, "room:state_host");
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { gameMode: "TRIVIA", pointsStealCost: 0 } })).ok, true);
+  const teams = await Promise.all(
+    [1, 2].map(async (n) => {
+      const s = await client();
+      const state = track<TeamView>(s, "room:state_team");
+      const leaks: string[] = [];
+      s.on("room:state_team", (v: TeamView) => {
+        if (v.status !== "TURN_SUMMARY" && v.status !== "GAME_OVER" && v.currentTurn?.track) leaks.push(v.status);
+        if (JSON.stringify(v).includes("ownerTeamIds")) leaks.push("ownerTeamIds");
+      });
+      const r = await ack(s, "room:join_team", { roomCode, teamName: `ITEST Trivia${n}` });
+      await ack(s, "lobby:update_team", { roomCode, players: [{ name: "Ana", playlistIds: [PLAYLIST] }] });
+      await ack(s, "lobby:toggle_ready", { roomCode, isReady: true });
+      return { s, state, leaks, teamId: r.teamId! };
+    }),
+  );
+  const [a, b] = teams as [(typeof teams)[0], (typeof teams)[0]];
+  assert.equal((await ack(host, "game:start", { roomCode })).ok, true);
+  let h = await hostState.until((v) => v.status === "TURN_AUDIO_PLAYBACK");
+  assert.equal(h.currentTurn!.activeTeamId, null);
+  assert.equal((await ack(host, "team:buzz", { roomCode })).code, "FORBIDDEN");
+
+  // El audio se cierra sin buzz → TRIVIA_BUZZ; el primero en pulsar toma el turno.
+  await ack(host, "host:embed_closed", { roomCode });
+  await hostState.until((v) => v.status === "TRIVIA_BUZZ");
+  assert.equal((await ack(a.s, "team:buzz", { roomCode })).ok, true);
+  assert.equal((await ack(b.s, "team:buzz", { roomCode })).code, "INVALID_STATE");
+  h = await hostState.until((v) => v.status === "TURN_GUESSING_TIMER");
+  assert.equal(h.currentTurn!.activeTeamId, a.teamId);
+  assert.ok(h.currentTurn!.timerEndsAt! > Date.now());
+
+  // NO del host: A pierde 25, abre la ventana de 5 s; B roba, se aprueba y coloca.
+  await ack(host, "host:grade_turn", { roomCode, grade: "NO" });
+  h = await hostState.until((v) => v.status === "STEAL_WINDOW");
+  assert.equal(h.teams.find((t) => t.teamId === a.teamId)!.score, -25);
+  const left = h.currentTurn!.timerEndsAt! - Date.now();
+  assert.ok(left > 3_000 && left <= 5_000, `ventana ${left}`);
+  assert.equal((await ack(b.s, "team:steal", { roomCode })).ok, true);
+  h = await hostState.until((v) => v.status === "HOST_STEAL_GRADING");
+  assert.equal(h.currentTurn!.timerEndsAt, null);
+  const year = h.currentTurn!.track!.releaseYear;
+  await ack(host, "host:grade_steal", { roomCode, approved: true });
+  const placing = await b.state.until((v) => v.status === "STEAL_PLACEMENT");
+  assert.equal(placing.currentTurn!.track, null);
+  assert.equal(placing.teams.find((t) => t.teamId === b.teamId)!.skips, 1);
+  assert.equal((await ack(a.s, "team:select_slot", { roomCode, slotIndex: 0 })).code, "NOT_YOUR_TURN");
+  // Línea vacía: el hueco 0 siempre es correcto.
+  assert.equal((await ack(b.s, "team:select_slot", { roomCode, slotIndex: 0 })).ok, true);
+  const summary = await b.state.until((v) => v.status === "TURN_SUMMARY");
+  const bt = summary.teams.find((t) => t.teamId === b.teamId)!;
+  assert.deepEqual(bt.timeline.map((c) => c.releaseYear), [year]);
+  assert.equal(bt.score, 50);
+  assert.equal(summary.currentTurn!.stealTimelineCorrect, true);
+  await ack(host, "host:next_turn", { roomCode });
+  await hostState.until((v) => v.status === "TURN_AUDIO_PLAYBACK" && v.currentTurn!.turnNumber === 2);
+
+  // Nadie roba: la ventana vence sola (~5 s) y pasa al turno 3.
+  await ack(host, "host:embed_closed", { roomCode });
+  await ack(b.s, "team:buzz", { roomCode });
+  await hostState.until((v) => v.status === "TURN_GUESSING_TIMER");
+  await ack(host, "host:grade_turn", { roomCode, grade: "NO" });
+  await hostState.until((v) => v.status === "STEAL_WINDOW");
+  h = await hostState.until((v) => v.status === "TURN_AUDIO_PLAYBACK" && v.currentTurn!.turnNumber === 3);
+  assert.equal(h.currentTurn!.activeTeamId, null);
+  assert.deepEqual([...a.leaks, ...b.leaks], []);
+  await matches().deleteOne({ roomCode });
 });

@@ -27,6 +27,8 @@ class JoinScreen extends ConsumerStatefulWidget {
 class _JoinScreenState extends ConsumerState<JoinScreen> {
   final _name = TextEditingController();
   var _busy = false;
+  var _prefilled = false;
+  String _suggested = '';
 
   @override
   void dispose() {
@@ -35,17 +37,17 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
   }
 
   Future<void> _join() async {
+    // Vacío es válido: el servidor asigna "Equipo N".
     final name = _name.text.trim();
-    if (name.isEmpty) {
-      showMessage(context, 'Escribe el nombre de tu equipo');
-      return;
-    }
     setState(() => _busy = true);
     final ok = await guarded(
       context,
       () => ref
           .read(socketServiceProvider((SessionRole.team, widget.roomCode)))
-          .joinNewTeam(name),
+          .joinNewTeam(
+            // Sin editar el nombre sugerido, el servidor asigna "Equipo N" (evita NAME_TAKEN si varios entran a la vez).
+            name.isEmpty || name == _suggested ? null : name,
+          ),
     );
     if (!mounted) return;
     if (ok) {
@@ -59,6 +61,12 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
   Widget build(BuildContext context) {
     final room = ref.watch(roomInfoProvider(widget.roomCode));
     final theme = Theme.of(context);
+    // Precarga única con el nombre sugerido; si falla la carga queda vacío.
+    if (!_prefilled && room.hasValue) {
+      _prefilled = true;
+      _suggested = room.requireValue.nextTeamName;
+      _name.text = _suggested;
+    }
     return Scaffold(
       appBar: skipsterAppBar('Sala ${widget.roomCode}'),
       body: FxAmbient(
@@ -71,7 +79,8 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
                   text: 'La partida ya comenzó y no admite más equipos.',
                   onHome: () => context.go('/'),
                 ),
-                AsyncData() => Column(
+                // Si getRoom falla (incluso mientras Riverpod reintenta) se muestra el formulario con nombre vacío.
+                _ when room.hasValue || room.hasError => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const FxEnter(
@@ -99,13 +108,13 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
                       child: TextField(
                         controller: _name,
                         maxLength: 40,
-                        autofocus: true,
                         textAlign: TextAlign.center,
                         textCapitalization: TextCapitalization.words,
                         textInputAction: TextInputAction.go,
                         style: theme.textTheme.titleLarge,
                         decoration: const InputDecoration(
-                          labelText: 'Equipo',
+                          labelText: 'Nombre del equipo',
+                          helperText: 'Déjalo vacío para un nombre automático',
                           prefixIcon: Icon(Icons.groups_outlined),
                         ),
                         onSubmitted: (_) => _busy ? null : _join(),
@@ -123,10 +132,6 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
                       ),
                     ),
                   ],
-                ),
-                AsyncError(:final error) => _Message(
-                  text: error.toString(),
-                  onHome: () => context.go('/'),
                 ),
                 _ => const SplashScreen(message: 'Buscando la sala…'),
               },

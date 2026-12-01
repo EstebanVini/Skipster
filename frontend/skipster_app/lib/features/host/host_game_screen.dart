@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/brand.dart';
 import '../../core/socket_service.dart';
 import '../../models/models.dart';
+import '../../shared/widgets/countdown.dart';
 import '../../shared/widgets/game_header.dart';
 import '../../shared/widgets/game_turn_result.dart';
 import '../../shared/widgets/game_widgets.dart';
@@ -47,7 +48,10 @@ class _HostGameScreenState extends State<HostGameScreen> {
   @override
   void didUpdateWidget(HostGameScreen old) {
     super.didUpdateWidget(old);
-    _live.value = widget.state;
+    // Fuera del build: el modal (otra ruta) escucha este notifier y no puede marcarse sucio ahora.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _live.value = widget.state;
+    });
   }
 
   @override
@@ -62,8 +66,14 @@ class _HostGameScreenState extends State<HostGameScreen> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          _EmbedDialog(live: _live, embedBuilder: widget.embedBuilder),
+      builder: (_) => _EmbedDialog(
+        live: _live,
+        embedBuilder: widget.embedBuilder,
+        // Trivia: un buzz interrumpe el audio y el modal se cierra solo.
+        autoClose: (st) =>
+            st.settings.gameMode == GameMode.trivia &&
+            st.status != MatchStatus.turnAudioPlayback,
+      ),
     );
     _embedOpen = false;
     if (!mounted) return;
@@ -128,6 +138,10 @@ class _HostGameScreenState extends State<HostGameScreen> {
       ),
       MatchStatus.stealWindow => Column(
         children: [
+          if (turn?.timerEndsAt != null) ...[
+            StealCountdown(endsAt: turn!.timerEndsAt!, serverNow: s.serverNow),
+            const SizedBox(height: 12),
+          ],
           const GameMessage('Otros equipos pueden robar los puntos…'),
           const SizedBox(height: 12),
           GameButton(
@@ -137,6 +151,22 @@ class _HostGameScreenState extends State<HostGameScreen> {
             onPressed: () => widget.send('host:next_turn'),
           ),
         ],
+      ),
+      MatchStatus.triviaBuzz => Column(
+        children: [
+          const GameMessage('Nadie responde'),
+          const SizedBox(height: 12),
+          GameButton(
+            label: 'Nadie responde · siguiente turno',
+            icon: Icons.skip_next,
+            color: Brand.electricCyan,
+            onPressed: () => widget.send('host:next_turn'),
+          ),
+        ],
+      ),
+      MatchStatus.stealPlacement => GameMessage(
+        '${stealer?.name ?? 'Un equipo'} está colocando la carta robada…',
+        color: Brand.punkMagenta,
       ),
       MatchStatus.hostStealGrading => Column(
         children: [
@@ -166,6 +196,16 @@ class _HostGameScreenState extends State<HostGameScreen> {
       ),
       MatchStatus.gameOver => const SizedBox.shrink(),
     };
+    final buzzOpen =
+        s.settings.gameMode == GameMode.trivia &&
+        turn != null &&
+        turn.activeTeamId == null &&
+        (s.status == MatchStatus.turnAudioPlayback ||
+            s.status == MatchStatus.triviaBuzz);
+    // En robo con colocación se muestra la línea del ladrón.
+    final shown = s.status == MatchStatus.stealPlacement && stealer != null
+        ? stealer
+        : team;
     final playing =
         s.status == MatchStatus.turnAudioPlayback ||
         s.status == MatchStatus.turnGuessingTimer;
@@ -179,6 +219,12 @@ class _HostGameScreenState extends State<HostGameScreen> {
           activeTeamId: turn?.activeTeamId,
         ),
         const SizedBox(height: 16),
+        if (buzzOpen) const GameTitle('Ronda trivia: ¡el primero en pulsar!'),
+        if (buzzOpen)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: GameTurntable(playing: true, size: 104),
+          ),
         if (team != null)
           Text(
             'Turno ${turn!.turnNumber}: ${team.name}',
@@ -214,15 +260,15 @@ class _HostGameScreenState extends State<HostGameScreen> {
             child: action,
           ),
         ),
-        if (team != null) ...[
+        if (shown != null) ...[
           const SizedBox(height: 16),
           Text(
-            'Línea del tiempo de ${team.name}',
+            'Línea del tiempo de ${shown.name}',
             style: theme.textTheme.titleSmall,
           ),
           TimelineView(
-            key: ValueKey(team.teamId),
-            cards: team.timeline,
+            key: ValueKey(shown.teamId),
+            cards: shown.timeline,
             interactive: false,
             selectedSlot: slotStillPending(s.status)
                 ? turn?.selectedSlotIndex
@@ -363,11 +409,47 @@ class _GradeButtonsState extends State<_GradeButtons> {
   }
 }
 
-class _EmbedDialog extends StatelessWidget {
-  const _EmbedDialog({required this.live, required this.embedBuilder});
+class _EmbedDialog extends StatefulWidget {
+  const _EmbedDialog({
+    required this.live,
+    required this.embedBuilder,
+    required this.autoClose,
+  });
 
   final ValueListenable<HostState> live;
   final Widget Function(String spotifyId) embedBuilder;
+  final bool Function(HostState) autoClose;
+
+  @override
+  State<_EmbedDialog> createState() => _EmbedDialogState();
+}
+
+class _EmbedDialogState extends State<_EmbedDialog> {
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.live.addListener(_check);
+  }
+
+  @override
+  void dispose() {
+    widget.live.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    if (_closing || !widget.autoClose(widget.live.value)) return;
+    _closing = true;
+    // Fuera del frame en curso: el pop desmonta el embed (queda en about:blank).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  ValueListenable<HostState> get live => widget.live;
+  Widget Function(String spotifyId) get embedBuilder => widget.embedBuilder;
 
   @override
   Widget build(BuildContext context) {

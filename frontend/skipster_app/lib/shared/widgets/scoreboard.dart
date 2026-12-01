@@ -107,6 +107,8 @@ class _ScoreCard extends StatelessWidget {
             '${t.timeline.length}/$targetCards cartas',
             style: theme.textTheme.bodySmall,
           ),
+          if (t.skips > 0)
+            Text('Fichas skip: ${t.skips}', style: theme.textTheme.bodySmall),
           const SizedBox(height: 4),
           ExcludeSemantics(
             child: ClipRRect(

@@ -16,6 +16,7 @@ Map<String, Object?> _json(
   Map<String, Object?> turnOverrides = const {},
   Object? track,
   String me = 't1',
+  Map<String, Object?> extra = const {},
 }) => {
   ...base(
     role,
@@ -26,6 +27,7 @@ Map<String, Object?> _json(
     },
   ),
   if (role == 'team') 'myTeamId': me,
+  ...extra,
 };
 
 Future<List<String>> _pumpTeam(
@@ -34,6 +36,7 @@ Future<List<String>> _pumpTeam(
   String me = 't1',
   Map<String, Object?> turnOverrides = const {},
   Object? track,
+  Map<String, Object?> extra = const {},
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(500, 2400);
@@ -50,6 +53,7 @@ Future<List<String>> _pumpTeam(
               me: me,
               turnOverrides: turnOverrides,
               track: track,
+              extra: extra,
             ),
           ),
           send: (e, [d = const {}]) async => sent.add('$e ${jsonEncode(d)}'),
@@ -65,6 +69,7 @@ Future<List<String>> _pumpHost(
   WidgetTester tester,
   String status, {
   Map<String, Object?> turnOverrides = const {},
+  Map<String, Object?> extra = const {},
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(900, 2400);
@@ -75,7 +80,13 @@ Future<List<String>> _pumpHost(
       home: Scaffold(
         body: HostGameScreen(
           state: HostState.fromJson(
-            _json('host', status, track: track(), turnOverrides: turnOverrides),
+            _json(
+              'host',
+              status,
+              track: track(),
+              turnOverrides: turnOverrides,
+              extra: extra,
+            ),
           ),
           send: (e, [d = const {}]) async => sent.add('$e ${jsonEncode(d)}'),
           onExit: () {},
@@ -95,14 +106,236 @@ bool _enabled(WidgetTester tester, String label) {
   return tester.widget<ButtonStyleButton>(b.first).onPressed != null;
 }
 
+/// Equipos con puntaje/fichas dados (t1 activo, t2 el resto).
+Map<String, Object?> _scores({int t1 = 0, int t2 = 0, int skips1 = 0}) => {
+  'teams': [
+    {...team(), 'score': t1, 'skips': skips1},
+    {...team(id: 't2'), 'score': t2},
+  ],
+};
+
+Map<String, Object?> _trivia() => {
+  'settings': {...settings(), 'gameMode': 'TRIVIA'},
+};
+
 void main() {
+  group('trivia, robo y skips', () {
+    testWidgets(
+      'trivia sin activo: botón ¡RESPONDER! emite team:buzz y se deshabilita',
+      (tester) async {
+        final sent = await _pumpTeam(
+          tester,
+          'TURN_AUDIO_PLAYBACK',
+          me: 't2',
+          turnOverrides: {'activeTeamId': null},
+          extra: _trivia(),
+        );
+        expect(
+          find.text('Ronda trivia: ¡el primero en pulsar!'),
+          findsOneWidget,
+        );
+        expect(find.text('Turno de …'), findsNothing);
+        await tester.tap(find.text('¡RESPONDER!'));
+        await tester.pump();
+        expect(sent, ['team:buzz {}']);
+        expect(_enabled(tester, '¡RESPONDER!'), isFalse);
+      },
+    );
+
+    testWidgets('trivia con turno ya tomado: sin botón rojo', (tester) async {
+      await _pumpTeam(
+        tester,
+        'TURN_GUESSING_TIMER',
+        me: 't2',
+        extra: _trivia(),
+      );
+      expect(find.text('¡RESPONDER!'), findsNothing);
+    });
+
+    testWidgets('TRIVIA_BUZZ: el equipo sigue viendo el botón', (tester) async {
+      await _pumpTeam(
+        tester,
+        'TRIVIA_BUZZ',
+        turnOverrides: {'activeTeamId': null, 'timerEndsAt': null},
+        extra: _trivia(),
+      );
+      expect(find.text('¡RESPONDER!'), findsOneWidget);
+    });
+
+    testWidgets('robo sin puntos suficientes: deshabilitado con aviso', (
+      tester,
+    ) async {
+      final sent = await _pumpTeam(
+        tester,
+        'STEAL_WINDOW',
+        me: 't2',
+        extra: _scores(t2: 10),
+      );
+      expect(find.text('No te alcanzan los puntos'), findsOneWidget);
+      expect(_enabled(tester, '¡ROBAR PUNTOS! (−25 pts)'), isFalse);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('STEAL_PLACEMENT: el ladrón coloca con select_slot', (
+      tester,
+    ) async {
+      final sent = await _pumpTeam(
+        tester,
+        'STEAL_PLACEMENT',
+        me: 't2',
+        turnOverrides: {'stealerTeamId': 't2', 'timerEndsAt': null},
+      );
+      expect(
+        find.text('Coloca la carta robada en tu línea del tiempo'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('card-0')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.byKey(const Key('after-0')));
+      await tester.pump(const Duration(seconds: 2));
+      expect(sent, ['team:select_slot {"slotIndex":1}']);
+    });
+
+    testWidgets('STEAL_PLACEMENT: el resto ve quién coloca', (tester) async {
+      await _pumpTeam(
+        tester,
+        'STEAL_PLACEMENT',
+        turnOverrides: {'stealerTeamId': 't2', 'timerEndsAt': null},
+      );
+      expect(
+        find.text('Team t2 está colocando la carta robada…'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('card-0')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('card-0')));
+      await tester.pump();
+      expect(find.text('Antes'), findsNothing);
+    });
+
+    testWidgets('con ficha: Skip gratis y fichas visibles', (tester) async {
+      final sent = await _pumpTeam(
+        tester,
+        'TURN_AUDIO_PLAYBACK',
+        extra: _scores(skips1: 2),
+      );
+      expect(find.text('Skip gratis (1 ficha)'), findsOneWidget);
+      expect(find.text('Fichas de skip: 2'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('skip')));
+      await tester.pump();
+      expect(sent, ['team:use_skip {}']);
+    });
+
+    testWidgets('resumen: robo rechazado / aprobado bien / aprobado mal', (
+      tester,
+    ) async {
+      Future<void> check(Map<String, Object?> o, String text) async {
+        await _pumpTeam(
+          tester,
+          'TURN_SUMMARY',
+          turnOverrides: {'stealerTeamId': 't2', ...o},
+        );
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.textContaining(text), findsOneWidget);
+      }
+
+      await check({'stealApproved': false}, 'falló el robo: -25');
+      await check({
+        'stealApproved': true,
+        'stealTimelineCorrect': true,
+      }, 'robó y colocó bien: +50 pts y se lleva la carta');
+      await check({
+        'stealApproved': true,
+        'stealTimelineCorrect': false,
+      }, 'robó pero colocó mal: pierde la carta');
+    });
+
+    testWidgets('resumen con Sí avisa de la ficha ganada', (tester) async {
+      await _pumpTeam(
+        tester,
+        'TURN_SUMMARY',
+        turnOverrides: {'hostGrade': 'YES', 'timelineCorrect': true},
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('¡Ganó 1 ficha de skip!'), findsOneWidget);
+    });
+
+    testWidgets('host: cierra el modal al buzz sin embed_closed', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(900, 2400);
+      addTearDown(tester.view.reset);
+      final sent = <String>[];
+      Future<void> pump(String status, Map<String, Object?> o) =>
+          tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: HostGameScreen(
+                  state: HostState.fromJson(
+                    _json(
+                      'host',
+                      status,
+                      track: track(),
+                      turnOverrides: o,
+                      extra: _trivia(),
+                    ),
+                  ),
+                  send: (e, [d = const {}]) async =>
+                      sent.add('$e ${jsonEncode(d)}'),
+                  onExit: () {},
+                  embedBuilder: (id) => Text('EMBED $id'),
+                ),
+              ),
+            ),
+          );
+      await pump('TURN_AUDIO_PLAYBACK', {'activeTeamId': null});
+      expect(find.text('Ronda trivia: ¡el primero en pulsar!'), findsOneWidget);
+      await tester.tap(find.text('Reproducir canción'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('close-embed')), findsOneWidget);
+      await pump('TURN_GUESSING_TIMER', {'activeTeamId': 't2'});
+      for (var k = 0; k < 4; k++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      expect(find.byKey(const Key('close-embed')), findsNothing);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('host TRIVIA_BUZZ: Nadie responde · siguiente turno', (
+      tester,
+    ) async {
+      final sent = await _pumpHost(
+        tester,
+        'TRIVIA_BUZZ',
+        turnOverrides: {'activeTeamId': null, 'timerEndsAt': null},
+        extra: _trivia(),
+      );
+      await tester.tap(find.text('Nadie responde · siguiente turno'));
+      await tester.pump();
+      expect(sent, ['host:next_turn {}']);
+    });
+
+    testWidgets('host STEAL_PLACEMENT: ve quién coloca', (tester) async {
+      await _pumpHost(
+        tester,
+        'STEAL_PLACEMENT',
+        turnOverrides: {'stealerTeamId': 't2', 'timerEndsAt': null},
+      );
+      expect(
+        find.text('Team t2 está colocando la carta robada…'),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('equipo activo', () {
-    testWidgets('AUDIO_PLAYBACK: Skip con penalización; sin slots', (
+    testWidgets('AUDIO_PLAYBACK: Skip con penalización (−75 pts); sin slots', (
       tester,
     ) async {
       final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
       expect(find.text('Es tu turno'), findsOneWidget);
-      expect(_enabled(tester, 'Hacer Skip (-25 pts)'), isTrue);
+      expect(_enabled(tester, 'Skip −75 pts'), isTrue);
       expect(find.text('Antes'), findsNothing);
       await tester.tap(find.byKey(const Key('skip')));
       await tester.pump();
@@ -209,10 +442,17 @@ void main() {
     testWidgets('STEAL_WINDOW inactivo: ¡ROBAR PUNTOS! emite team:steal', (
       tester,
     ) async {
-      final sent = await _pumpTeam(tester, 'STEAL_WINDOW', me: 't2');
+      final sent = await _pumpTeam(
+        tester,
+        'STEAL_WINDOW',
+        me: 't2',
+        extra: _scores(t2: 100),
+      );
+      expect(find.text('¡ROBAR PUNTOS! (−25 pts)'), findsOneWidget);
+      expect(find.text('Robo: 30s'), findsOneWidget);
       expect(find.textContaining('+50 si aciertas'), findsOneWidget);
       expect(find.textContaining('-25 si fallas'), findsOneWidget);
-      await tester.tap(find.text('¡ROBAR PUNTOS!'));
+      await tester.tap(find.byKey(const Key('steal')));
       await tester.pump();
       expect(sent, ['team:steal {}']);
     });

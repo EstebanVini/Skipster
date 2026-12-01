@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import { AppError } from "../../middlewares/errors.js";
 import { assertRateLimit } from "../../middlewares/rateLimit.js";
 import { ROOM_CODE_RE, settingsObject, settingsSchema } from "../game/contract.js";
+import { nextTeamName } from "../game/engine.js";
 import { createMatch, findMatch } from "../game/match.model.js";
 
 const createBody = z.object({ settings: settingsObject.partial().optional() }).optional();
@@ -26,6 +27,6 @@ export async function roomRoutes(app: FastifyInstance) {
     const { roomCode } = req.params;
     const match = ROOM_CODE_RE.test(roomCode) ? await findMatch(roomCode) : null;
     if (!match) throw new AppError("ROOM_NOT_FOUND", "La sala no existe", 404);
-    return { roomCode, status: match.status, joinable: match.status === "LOBBY" };
+    return { roomCode, status: match.status, joinable: match.status === "LOBBY", nextTeamName: nextTeamName(match.teams) };
   });
 }

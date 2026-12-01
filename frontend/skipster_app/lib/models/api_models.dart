@@ -16,16 +16,29 @@ final class CreatedRoom {
 
 /// Respuesta de `GET /api/rooms/:roomCode`.
 final class RoomInfo {
-  const RoomInfo({required this.roomCode, required this.joinable});
+  const RoomInfo({
+    required this.roomCode,
+    required this.joinable,
+    required this.nextTeamName,
+  });
 
   final String roomCode;
   final bool joinable;
 
+  /// Nombre sugerido para el próximo equipo (`Equipo N`).
+  final String nextTeamName;
+
   factory RoomInfo.fromJson(Object? json) => switch (json) {
-    {'roomCode': String roomCode, 'joinable': bool joinable} => RoomInfo(
-      roomCode: roomCode,
-      joinable: joinable,
-    ),
+    {
+      'roomCode': String roomCode,
+      'joinable': bool joinable,
+      'nextTeamName': String nextTeamName,
+    } =>
+      RoomInfo(
+        roomCode: roomCode,
+        joinable: joinable,
+        nextTeamName: nextTeamName,
+      ),
     _ => throw FormatException('Invalid room info', json),
   };
 }
@@ -62,5 +75,47 @@ final class PlaylistSummary {
         playableTracks: playableTracks,
       ),
     _ => throw FormatException('Invalid playlist summary', json),
+  };
+}
+
+/// Playlist de un jugador registrado (`GET /api/players`).
+final class PlaylistRef {
+  const PlaylistRef({
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  final String id;
+  final String name;
+  final int trackCount;
+
+  factory PlaylistRef.fromJson(Object? json) => switch (json) {
+    {'id': String id, 'name': String name, 'trackCount': int trackCount} =>
+      PlaylistRef(id: id, name: name, trackCount: trackCount),
+    _ => throw FormatException('Invalid playlist ref', json),
+  };
+}
+
+/// Jugador registrado devuelto por la búsqueda.
+final class RegisteredPlayer {
+  const RegisteredPlayer({
+    required this.id,
+    required this.name,
+    required this.playlists,
+  });
+
+  final String id;
+  final String name;
+  final List<PlaylistRef> playlists;
+
+  factory RegisteredPlayer.fromJson(Object? json) => switch (json) {
+    {'id': String id, 'name': String name, 'playlists': List<Object?> pls} =>
+      RegisteredPlayer(
+        id: id,
+        name: name,
+        playlists: pls.map(PlaylistRef.fromJson).toList(growable: false),
+      ),
+    _ => throw FormatException('Invalid registered player', json),
   };
 }

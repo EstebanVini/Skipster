@@ -15,6 +15,7 @@ const publicTeam = (t: Team, timeline: Card[]) => ({
   connected: t.socketId !== null,
   isReady: t.isReady,
   score: t.score,
+  skips: t.skips,
   players: t.players.map((p) => ({ playerId: p.playerId, name: p.name, playlistIds: [...p.playlistIds] })),
   timeline: timeline.map((c) => ({ ...c })),
 });
@@ -35,6 +36,7 @@ function turnBase(m: Match) {
   if (!t) return null;
   return {
     turnNumber: t.turnNumber,
+    // -1 (Trivia sin buzz) no existe en teams: sale null.
     activeTeamId: m.teams[t.activeTeamIndex]?.teamId ?? null,
     skipUsed: t.skipUsed,
     selectedSlotIndex: t.selectedSlotIndex,
@@ -45,6 +47,8 @@ function turnBase(m: Match) {
     bonusApproved: t.bonusApproved,
     stealerTeamId: t.stealerTeamId,
     stealApproved: t.stealApproved,
+    stealSlotIndex: t.stealSlotIndex,
+    stealTimelineCorrect: t.stealTimelineCorrect,
   };
 }
 

@@ -56,6 +56,8 @@ class GameTurnResult extends StatelessWidget {
           }}',
           Brand.white,
         ),
+      if (turn.hostGrade == Grade.yes)
+        ('¡Ganó 1 ficha de skip!', Brand.electricCyan),
       if (turn.bonusAttempted)
         switch (turn.bonusApproved) {
           true => ('Bono de álbum acertado', Brand.neonYellow),
@@ -63,16 +65,25 @@ class GameTurnResult extends StatelessWidget {
           null => ('Bono de álbum sin calificar', Brand.white),
         },
       if (stealer != null)
-        switch (turn.stealApproved) {
-          true => (
+        switch ((turn.stealApproved, turn.stealTimelineCorrect)) {
+          (true, true) => (
+            '$stealer robó y colocó bien: +${settings.pointsStealWin} pts y se lleva la carta',
+            Brand.neonYellow,
+          ),
+          (true, false) => (
+            '$stealer robó pero colocó mal: pierde la carta y '
+                '${settings.pointsStealFail} pts',
+            Brand.punkMagenta,
+          ),
+          (true, null) => (
             '$stealer robó la canción: +${settings.pointsStealWin} pts',
             Brand.neonYellow,
           ),
-          false => (
+          (false, _) => (
             '$stealer falló el robo: ${settings.pointsStealFail} pts',
             Brand.punkMagenta,
           ),
-          null => ('$stealer intentó robar (sin calificar)', Brand.white),
+          _ => ('$stealer intentó robar (sin calificar)', Brand.white),
         },
     ];
     final column = Column(
@@ -95,7 +106,9 @@ class GameTurnResult extends StatelessWidget {
           ),
       ],
     );
-    final won = turn.timelineCorrect == true || turn.stealApproved == true;
+    final won =
+        turn.timelineCorrect == true ||
+        (turn.stealApproved == true && turn.stealTimelineCorrect != false);
     final animated = turn.timelineCorrect == true
         ? LightningFlash(child: column)
         : won

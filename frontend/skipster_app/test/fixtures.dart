@@ -1,11 +1,17 @@
 Map<String, Object?> settings() => {
+  'gameMode': 'CLASSIC',
+  'deckMode': 'MIXED',
+  'winCondition': 'BOTH',
+  'targetPoints': 1000,
+  'pointsStealCost': 25,
+  'pointsTriviaFail': -25,
   'targetTimelineLength': 10,
   'turnTimerSeconds': 30,
   'initialCards': 0,
   'bonusOnPartial': false,
   'pointsExact': 100,
   'pointsPartial': 50,
-  'pointsSkipPenalty': -25,
+  'pointsSkipPenalty': -75,
   'pointsBonusWin': 50,
   'pointsBonusFail': -25,
   'pointsStealWin': 50,
@@ -27,6 +33,7 @@ Map<String, Object?> team({String id = 't1', bool ready = true}) => {
   'connected': true,
   'isReady': ready,
   'score': 0,
+  'skips': 0,
   'players': [
     {
       'playerId': 'p1',
@@ -49,6 +56,8 @@ Map<String, Object?> turn({Object? track}) => {
   'bonusApproved': null,
   'stealerTeamId': null,
   'stealApproved': null,
+  'stealSlotIndex': null,
+  'stealTimelineCorrect': null,
   'track': track,
 };
 

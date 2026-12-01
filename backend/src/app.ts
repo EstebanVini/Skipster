@@ -9,6 +9,7 @@ import { env } from "./config/env.js";
 import { registerErrorHandler } from "./middlewares/errors.js";
 import { createGameServer } from "./modules/game/socket.js";
 import { musicRoutes } from "./modules/music/routes.js";
+import { playerRoutes } from "./modules/players/routes.js";
 import { roomRoutes } from "./modules/rooms/routes.js";
 
 // CSP del build de Flutter Web (CanvasKit local): 'wasm-unsafe-eval' para el WASM, fonts.gstatic.com para la
@@ -40,6 +41,7 @@ export async function buildApp() {
   });
   await app.register(musicRoutes);
   await app.register(roomRoutes);
+  await app.register(playerRoutes);
 
   if (env.STATIC_DIR) {
     const root = resolve(env.STATIC_DIR);

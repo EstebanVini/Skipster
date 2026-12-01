@@ -437,7 +437,10 @@ void main() {
 
       await service.updateTurnTimer(45);
       expect(t.emitted.last.event, 'host:update_settings');
-      expect(t.emitted.last.data, {'roomCode': _code, 'turnTimerSeconds': 45});
+      expect(t.emitted.last.data, {
+        'roomCode': _code,
+        'settings': {'turnTimerSeconds': 45},
+      });
 
       t.acks['host:cancel_room'] = {
         'ok': false,

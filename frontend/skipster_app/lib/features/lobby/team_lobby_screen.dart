@@ -192,10 +192,10 @@ class _TeamLobbyBody extends ConsumerWidget {
             final summary = await ref
                 .read(apiClientProvider)
                 .importPlaylist(url);
-            if (summary.playableTracks == 0) {
+            if (summary.totalTracks == 0) {
               throw AppException(
-                'NO_PLAYABLE_TRACKS',
-                '"${summary.name}" no tiene canciones válidas',
+                'EMPTY_PLAYLIST',
+                '"${summary.name}" no tiene canciones',
               );
             }
             await mutate((all) {
@@ -222,13 +222,27 @@ class _TeamLobbyBody extends ConsumerWidget {
                 (name: name, playlistIds: [summary.id]),
               ];
             });
-            if (context.mounted) {
-              showMessage(
-                context,
-                '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
+          },
+        ),
+        const SizedBox(height: 8),
+        _PlayerSearch(
+          onPick: (p) => mutate((all) {
+            if (all.any((x) => _sameName(x.name, p.name))) {
+              throw const AppException(
+                'NAME_TAKEN',
+                'Ese jugador ya está en tu equipo',
               );
             }
-          },
+            return [
+              ...all,
+              (
+                name: p.name.characters.take(40).toString(),
+                playlistIds: [
+                  for (final l in p.playlists.take(10)) l.id,
+                ], // el servidor admite máx. 10 por jugador
+              ),
+            ];
+          }),
         ),
         const SizedBox(height: 16),
         NeonButton(
@@ -353,10 +367,10 @@ class _PlayerCard extends ConsumerWidget {
                     final summary = await ref
                         .read(apiClientProvider)
                         .importPlaylist(url);
-                    if (summary.playableTracks == 0) {
+                    if (summary.totalTracks == 0) {
                       throw AppException(
-                        'NO_PLAYABLE_TRACKS',
-                        '"${summary.name}" no tiene canciones válidas',
+                        'EMPTY_PLAYLIST',
+                        '"${summary.name}" no tiene canciones',
                       );
                     }
                     if (player.playlistIds.contains(summary.id)) {
@@ -366,12 +380,6 @@ class _PlayerCard extends ConsumerWidget {
                       );
                     }
                     await onAddPlaylist(summary.id);
-                    if (context.mounted) {
-                      showMessage(
-                        context,
-                        '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
-                      );
-                    }
                   },
                 ),
               ],
@@ -393,17 +401,9 @@ class _PlaylistTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(playlistSummaryProvider(id));
     final (title, subtitle) = switch (summary) {
-      AsyncData(:final value) => (
-        value.name,
-        '${value.playableTracks} de ${value.totalTracks} canciones válidas',
-      ),
+      AsyncData(:final value) => (value.name, '${value.totalTracks} canciones'),
       AsyncError() => ('Playlist $id', 'No se pudo cargar el resumen'),
       _ => ('Playlist…', 'Cargando'),
-    };
-    final ratio = switch (summary) {
-      AsyncData(:final value) when value.totalTracks > 0 =>
-        value.playableTracks / value.totalTracks,
-      _ => null,
     };
     return Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -414,7 +414,7 @@ class _PlaylistTile extends ConsumerWidget {
           border: Border.all(color: Brand.border),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 0, 10),
+          padding: const EdgeInsets.fromLTRB(12, 4, 0, 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -456,27 +456,6 @@ class _PlaylistTile extends ConsumerWidget {
                     onPressed: onRemove,
                   ),
                 ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: ExcludeSemantics(
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: ratio ?? 0),
-                    duration: reduceMotion(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 700),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, v, _) => ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: v,
-                        minHeight: 5,
-                        color: Brand.punkMagenta,
-                        backgroundColor: Brand.border,
-                      ),
-                    ),
-                  ),
-                ),
               ),
             ],
           ),
@@ -652,4 +631,144 @@ class _AddPlaylistRow extends StatelessWidget {
     button: 'Importar',
     onSubmit: onAdd,
   );
+}
+
+/// Buscador de jugadores registrados: mín. 3 caracteres, debounce ~400 ms.
+class _PlayerSearch extends ConsumerStatefulWidget {
+  const _PlayerSearch({required this.onPick});
+
+  final Future<void> Function(RegisteredPlayer player) onPick;
+
+  @override
+  ConsumerState<_PlayerSearch> createState() => _PlayerSearchState();
+}
+
+class _PlayerSearchState extends ConsumerState<_PlayerSearch> {
+  final _controller = TextEditingController();
+  Timer? _debounce;
+  var _seq = 0; // descarta respuestas viejas
+  var _loading = false;
+  String? _error;
+  List<RegisteredPlayer> _results = const [];
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String text) {
+    _debounce?.cancel();
+    final q = text.trim();
+    final seq = ++_seq;
+    if (q.length < 3 || q.contains(RegExp(r'[%_\\]'))) {
+      setState(() {
+        _results = const [];
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 400), () async {
+      setState(() => _loading = true);
+      try {
+        final found = await ref.read(apiClientProvider).searchPlayers(q);
+        if (!mounted || seq != _seq) return;
+        setState(() {
+          _results = found;
+          _error = null;
+          _loading = false;
+        });
+      } on AppException catch (e) {
+        if (!mounted || seq != _seq) return;
+        setState(() {
+          _results = const [];
+          _error = e.message;
+          _loading = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _pick(RegisteredPlayer p) async {
+    final ok = await guarded(context, () => widget.onPick(p));
+    if (!ok || !mounted) return;
+    _seq++;
+    _controller.clear();
+    setState(() => _results = const []);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final q = _controller.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _controller,
+          onChanged: _onChanged,
+          decoration: InputDecoration(
+            labelText: 'Buscar jugador registrado',
+            isDense: true,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _loading
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _error!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          )
+        else if (q.length >= 3 && !_loading && _results.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Sin resultados',
+              style: TextStyle(color: Brand.textSecondary),
+            ),
+          ),
+        for (final p in _results)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Material(
+              color: Brand.canvas,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(Brand.radiusS),
+                side: const BorderSide(color: Brand.border),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(
+                  Icons.person_add_alt_1,
+                  color: Brand.electricCyan,
+                ),
+                title: Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${p.playlists.length} playlists',
+                  style: const TextStyle(color: Brand.textSecondary),
+                ),
+                onTap: () => _pick(p),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

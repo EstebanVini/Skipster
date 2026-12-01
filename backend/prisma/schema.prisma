@@ -8,30 +8,32 @@ datasource db {
 }
 
 model Playlist {
-  id           String          @id @db.VarChar(64)
-  name         String          @db.VarChar(255)
-  owner        String?         @db.VarChar(255)
-  trackCount   Int             @default(0) @map("track_count")
-  lastSyncedAt DateTime        @default(now()) @map("last_synced_at")
-  createdAt    DateTime        @default(now()) @map("created_at")
+  id           String           @id @db.VarChar(64)
+  name         String           @db.VarChar(255)
+  owner        String?          @db.VarChar(255)
+  trackCount   Int              @default(0) @map("track_count")
+  lastSyncedAt DateTime         @default(now()) @map("last_synced_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
   tracks       PlaylistTrack[]
+  players      PlayerPlaylist[]
 
   @@map("playlists")
 }
 
 model Track {
-  spotifyId        String          @id @map("spotify_id") @db.VarChar(64)
-  title            String          @db.VarChar(255)
-  artist           String          @db.VarChar(255)
-  album            String?         @db.VarChar(255)
-  releaseYear      Int?            @map("release_year")
-  durationMs       Int?            @map("duration_ms")
-  spotifyUrl       String?         @map("spotify_url")
-  coverUrl         String?         @map("cover_url")
-  enrichmentSource String?         @map("enrichment_source") @db.VarChar(32)
-  isPlayable       Boolean         @default(false) @map("is_playable")
-  updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at")
-  playlists        PlaylistTrack[]
+  spotifyId          String          @id @map("spotify_id") @db.VarChar(64)
+  title              String          @db.VarChar(255)
+  artist             String          @db.VarChar(255)
+  album              String?         @db.VarChar(255)
+  releaseYear        Int?            @map("release_year")
+  durationMs         Int?            @map("duration_ms")
+  spotifyUrl         String?         @map("spotify_url")
+  coverUrl           String?         @map("cover_url")
+  enrichmentSource   String?         @map("enrichment_source") @db.VarChar(32)
+  isPlayable         Boolean         @default(false) @map("is_playable")
+  enrichmentAttempts Int             @default(0) @map("enrichment_attempts")
+  updatedAt          DateTime        @default(now()) @updatedAt @map("updated_at")
+  playlists          PlaylistTrack[]
 
   @@map("tracks")
 }
@@ -45,4 +47,24 @@ model PlaylistTrack {
   @@id([playlistId, trackSpotifyId])
   @@index([trackSpotifyId])
   @@map("playlist_tracks")
+}
+
+model Player {
+  id        String           @id @default(uuid()) @db.Uuid
+  name      String           @unique @db.VarChar(255)
+  createdAt DateTime         @default(now()) @map("created_at")
+  playlists PlayerPlaylist[]
+
+  @@map("players")
+}
+
+model PlayerPlaylist {
+  playerId   String   @map("player_id") @db.Uuid
+  playlistId String   @map("playlist_id") @db.VarChar(64)
+  player     Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+
+  @@id([playerId, playlistId])
+  @@index([playlistId])
+  @@map("player_playlists")
 }

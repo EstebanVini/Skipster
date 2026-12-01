@@ -4,11 +4,13 @@ enum MatchStatus {
   lobby,
   turnAudioPlayback,
   turnGuessingTimer,
+  triviaBuzz,
   teamPlacement,
   bonusDecision,
   hostBonusGrading,
   stealWindow,
   hostStealGrading,
+  stealPlacement,
   turnSummary,
   gameOver;
 
@@ -16,6 +18,8 @@ enum MatchStatus {
     'LOBBY' => lobby,
     'TURN_AUDIO_PLAYBACK' => turnAudioPlayback,
     'TURN_GUESSING_TIMER' => turnGuessingTimer,
+    'TRIVIA_BUZZ' => triviaBuzz,
+    'STEAL_PLACEMENT' => stealPlacement,
     'TEAM_PLACEMENT' => teamPlacement,
     'BONUS_DECISION' => bonusDecision,
     'HOST_BONUS_GRADING' => hostBonusGrading,

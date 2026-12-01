@@ -15,10 +15,14 @@ final class TurnState {
     required this.bonusApproved,
     required this.stealerTeamId,
     required this.stealApproved,
+    required this.stealSlotIndex,
+    required this.stealTimelineCorrect,
     required this.track,
   });
 
   final int turnNumber;
+
+  /// `null` en Trivia hasta que alguien pulsa el botón (buzz).
   final String? activeTeamId;
   final bool skipUsed;
   final int? selectedSlotIndex;
@@ -29,6 +33,8 @@ final class TurnState {
   final bool? bonusApproved;
   final String? stealerTeamId;
   final bool? stealApproved;
+  final int? stealSlotIndex;
+  final bool? stealTimelineCorrect;
   final TrackInfo? track;
 
   /// `null` si no hay turno (LOBBY).
@@ -48,6 +54,8 @@ final class TurnState {
       'bonusApproved': bool? bonusApproved,
       'stealerTeamId': String? stealerTeamId,
       'stealApproved': bool? stealApproved,
+      'stealSlotIndex': int? stealSlotIndex,
+      'stealTimelineCorrect': bool? stealTimelineCorrect,
       'track': Object? track,
     } =>
       TurnState(
@@ -62,6 +70,8 @@ final class TurnState {
         bonusApproved: bonusApproved,
         stealerTeamId: stealerTeamId,
         stealApproved: stealApproved,
+        stealSlotIndex: stealSlotIndex,
+        stealTimelineCorrect: stealTimelineCorrect,
         track: track == null ? null : TrackInfo.fromJson(track),
       ),
     _ => throw FormatException('Invalid turn', json),

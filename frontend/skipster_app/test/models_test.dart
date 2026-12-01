@@ -5,16 +5,18 @@ import 'fixtures.dart';
 
 void main() {
   group('MatchStatus.parse', () {
-    test('parsea los 10 estados', () {
+    test('parsea los 12 estados', () {
       const wire = [
         'LOBBY',
         'TURN_AUDIO_PLAYBACK',
         'TURN_GUESSING_TIMER',
+        'TRIVIA_BUZZ',
         'TEAM_PLACEMENT',
         'BONUS_DECISION',
         'HOST_BONUS_GRADING',
         'STEAL_WINDOW',
         'HOST_STEAL_GRADING',
+        'STEAL_PLACEMENT',
         'TURN_SUMMARY',
         'GAME_OVER',
       ];
@@ -25,6 +27,21 @@ void main() {
       expect(() => MatchStatus.parse('PAUSED'), throwsFormatException);
       expect(() => MatchStatus.parse(null), throwsFormatException);
       expect(() => MatchStatus.parse(3), throwsFormatException);
+    });
+  });
+
+  group('RoomSettings', () {
+    test('roundtrip y enums estrictos', () {
+      final r = RoomSettings.fromJson(settings());
+      expect(RoomSettings.fromJson(r.toJson()).deckMode, DeckMode.mixed);
+      expect(
+        r.copyWith(winCondition: WinCondition.cards).toJson()['winCondition'],
+        'CARDS',
+      );
+      expect(
+        () => RoomSettings.fromJson({...settings(), 'gameMode': 'X'}),
+        throwsFormatException,
+      );
     });
   });
 
@@ -66,6 +83,8 @@ void main() {
       expect(s.currentTurn?.stealApproved, isTrue);
       expect(s.settings.pointsStealWin, 50);
       expect(s.settings.pointsStealFail, -25);
+      expect(s.settings.gameMode, GameMode.classic);
+      expect(s.settings.targetPoints, 1000);
     });
 
     test('rechaza un turno sin campos de robo', () {

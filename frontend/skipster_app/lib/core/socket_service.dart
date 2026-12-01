@@ -276,12 +276,12 @@ class SocketService {
   }
 
   /// Une un equipo nuevo por nombre y guarda la sesión. Lanza [AppException] si falla.
-  Future<void> joinNewTeam(String teamName) async {
+  Future<void> joinNewTeam([String? teamName]) async {
     assert(role == SessionRole.team);
     await _waitConnected();
     final ack = await _emit('room:join_team', {
       'roomCode': roomCode,
-      'teamName': teamName,
+      'teamName': ?teamName,
     });
     final (teamId, token) = switch (ack) {
       AckOk(teamId: final String id, reconnectToken: final String t) => (id, t),
@@ -310,9 +310,26 @@ class SocketService {
     await _emit(event, {'roomCode': roomCode, ...data});
   }
 
-  /// Cambia los segundos por turno (solo host, solo en LOBBY).
+  /// Edita ajustes (solo host, solo en LOBBY). Acepta un parcial como Map
+  /// (p. ej. `{'targetPoints': 500}`) o un [RoomSettings] completo.
+  Future<void> updateSettings(Object settings) => send('host:update_settings', {
+    'settings': switch (settings) {
+      RoomSettings() => settings.toJson(),
+      Map<String, Object>() => settings,
+      _ => throw ArgumentError('settings must be RoomSettings or Map'),
+    },
+  });
+
+  /// Atajo: segundos por turno.
   Future<void> updateTurnTimer(int seconds) =>
-      send('host:update_settings', {'turnTimerSeconds': seconds});
+      updateSettings({'turnTimerSeconds': seconds});
+
+  /// Elige hueco de la línea del tiempo (turno activo o ladrón en STEAL_PLACEMENT).
+  Future<void> selectSlot(int slotIndex) =>
+      send('team:select_slot', {'slotIndex': slotIndex});
+
+  /// Botón rojo de Trivia (`team:buzz`).
+  Future<void> buzz() => send('team:buzz');
 
   /// Equipo no activo intenta robar (`team:steal`); el primero en llegar gana.
   Future<void> steal() => send('team:steal');

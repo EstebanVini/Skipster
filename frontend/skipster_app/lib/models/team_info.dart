@@ -39,6 +39,7 @@ final class TeamInfo {
     required this.connected,
     required this.isReady,
     required this.score,
+    required this.skips,
     required this.players,
     required this.timeline,
   });
@@ -48,6 +49,9 @@ final class TeamInfo {
   final bool connected;
   final bool isReady;
   final int score;
+
+  /// Fichas de skip (consumen en vez de pagar penalización).
+  final int skips;
   final List<PlayerInfo> players;
   final List<TimelineCard> timeline;
 
@@ -58,6 +62,7 @@ final class TeamInfo {
       'connected': bool connected,
       'isReady': bool isReady,
       'score': int score,
+      'skips': int skips,
       'players': List<Object?> players,
       'timeline': List<Object?> timeline,
     } =>
@@ -67,6 +72,7 @@ final class TeamInfo {
         connected: connected,
         isReady: isReady,
         score: score,
+        skips: skips,
         players: players.map(PlayerInfo.fromJson).toList(growable: false),
         timeline: timeline.map(TimelineCard.fromJson).toList(growable: false),
       ),

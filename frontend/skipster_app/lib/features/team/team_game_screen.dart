@@ -4,6 +4,7 @@ import '../../core/brand.dart';
 import '../../core/socket_service.dart';
 import '../../models/models.dart';
 import '../../shared/snack.dart';
+import '../../shared/widgets/countdown.dart';
 import '../../shared/widgets/game_header.dart';
 import '../../shared/widgets/game_turn_result.dart';
 import '../../shared/widgets/game_widgets.dart';
@@ -39,15 +40,33 @@ class TeamGameScreen extends StatelessWidget {
     final turn = s.currentTurn;
     final active = turn == null ? null : _teamById(s, turn.activeTeamId);
     final mine = _teamById(s, s.myTeamId);
-    final isMine = turn != null && turn.activeTeamId == s.myTeamId;
+    final isMine =
+        turn != null &&
+        turn.activeTeamId != null &&
+        turn.activeTeamId == s.myTeamId;
     final theme = Theme.of(context);
-    final who = isMine ? 'Es tu turno' : 'Turno de ${active?.name ?? '…'}';
+    final trivia = s.settings.gameMode == GameMode.trivia;
+    // Trivia: sin equipo activo hasta que alguien pulse el botón rojo.
+    final buzzOpen =
+        trivia &&
+        turn != null &&
+        turn.activeTeamId == null &&
+        (s.status == MatchStatus.turnAudioPlayback ||
+            s.status == MatchStatus.triviaBuzz);
+    final who = buzzOpen
+        ? 'Ronda trivia: ¡el primero en pulsar!'
+        : isMine
+        ? 'Es tu turno'
+        : 'Turno de ${active?.name ?? '…'}';
+    final iAmStealer =
+        turn?.stealerTeamId != null && turn?.stealerTeamId == s.myTeamId;
 
     final canSkip =
         isMine &&
         (s.status == MatchStatus.turnAudioPlayback ||
             s.status == MatchStatus.turnGuessingTimer);
-    final penalty = s.settings.pointsSkipPenalty;
+    final penalty = s.settings.pointsSkipPenalty.abs();
+    final skips = _teamById(s, s.myTeamId)?.skips ?? 0;
 
     final stealer = _teamById(s, turn?.stealerTeamId);
     final Widget body = switch (s.status) {
@@ -59,10 +78,16 @@ class TeamGameScreen extends StatelessWidget {
           const GameTurntable(playing: true),
           const SizedBox(height: 12),
           GameMessage(
-            isMine
+            buzzOpen
+                ? 'Suena la canción. ¡Pulsa si la sabes!'
+                : isMine
                 ? 'El host reproduce la canción misteriosa. Escucha con atención.'
                 : 'El host reproduce la canción de ${active?.name ?? 'otro equipo'}.',
           ),
+          if (buzzOpen) ...[
+            const SizedBox(height: 12),
+            _BuzzButton(onBuzz: () => send('team:buzz')),
+          ],
         ],
       ),
       MatchStatus.turnGuessingTimer => Column(
@@ -123,41 +148,24 @@ class TeamGameScreen extends StatelessWidget {
             ? 'El host califica tu respuesta del álbum…'
             : '${active?.name ?? 'El equipo'} intentó adivinar el álbum; el host califica…',
       ),
-      MatchStatus.stealWindow =>
-        isMine
-            ? Shake(
-                playOnInit: true,
-                child: const GameMessage(
-                  'Fallaste. Otros equipos pueden robar…',
-                  color: Brand.punkMagenta,
-                ),
+      MatchStatus.stealWindow => _stealWindow(s, turn, isMine),
+      MatchStatus.triviaBuzz => Column(
+        children: [
+          const GameMessage('¡Nadie ha pulsado aún!'),
+          if (buzzOpen) ...[
+            const SizedBox(height: 12),
+            _BuzzButton(onBuzz: () => send('team:buzz')),
+          ],
+        ],
+      ),
+      MatchStatus.stealPlacement =>
+        iAmStealer
+            ? const GameMessage(
+                'Coloca la carta robada en tu línea del tiempo',
+                color: Brand.neonYellow,
               )
-            : Column(
-                children: [
-                  const GameMessage(
-                    '¡Nadie la adivinó! Roba los puntos si sabes título y artista.',
-                  ),
-                  const SizedBox(height: 12),
-                  PulseGlow(
-                    color: Brand.punkMagenta,
-                    child: GameButton(
-                      key: const Key('steal'),
-                      label: '¡ROBAR PUNTOS!',
-                      color: Brand.punkMagenta,
-                      filled: true,
-                      chevrons: true,
-                      height: 72,
-                      onPressed: () => send('team:steal'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '+${s.settings.pointsStealWin} si aciertas · '
-                    '${s.settings.pointsStealFail} si fallas',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Brand.textSecondary),
-                  ),
-                ],
+            : GameMessage(
+                '${stealer?.name ?? 'Otro equipo'} está colocando la carta robada…',
               ),
       MatchStatus.hostStealGrading =>
         turn?.stealerTeamId == s.myTeamId
@@ -210,11 +218,24 @@ class TeamGameScreen extends StatelessWidget {
             child: body,
           ),
         ),
+        if (mine != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Fichas de skip: ${mine.skips}',
+            key: const Key('my-skips'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Brand.electricCyan),
+          ),
+        ],
         if (canSkip) ...[
           const SizedBox(height: 12),
           GameButton(
             key: const Key('skip'),
-            label: turn.skipUsed ? 'Skip usado' : 'Hacer Skip ($penalty pts)',
+            label: turn.skipUsed
+                ? 'Skip usado'
+                : skips > 0
+                ? 'Skip gratis (1 ficha)'
+                : 'Skip −$penalty pts',
             icon: Icons.skip_next,
             color: Brand.punkMagenta,
             wiggle: true,
@@ -227,11 +248,70 @@ class TeamGameScreen extends StatelessWidget {
           TimelineView(
             key: ValueKey(mine.teamId),
             cards: mine.timeline,
-            interactive: isMine && s.status == MatchStatus.teamPlacement,
+            interactive:
+                (isMine && s.status == MatchStatus.teamPlacement) ||
+                (iAmStealer && s.status == MatchStatus.stealPlacement),
             selectedSlot: slotStillPending(s.status)
                 ? turn?.selectedSlotIndex
                 : null,
             onSelect: (i) => _select(context, i),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Ventana de robo: cuenta atrás de 5 s para todos; el botón muestra el costo.
+  Widget _stealWindow(TeamState s, TurnState? turn, bool isMine) {
+    final cost = s.settings.pointsStealCost;
+    final score = _teamById(s, s.myTeamId)?.score ?? 0;
+    final affordable = cost == 0 || score >= cost;
+    final endsAt = turn?.timerEndsAt;
+    return Column(
+      children: [
+        if (endsAt != null) ...[
+          StealCountdown(endsAt: endsAt, serverNow: s.serverNow),
+          const SizedBox(height: 12),
+        ],
+        if (isMine)
+          Shake(
+            playOnInit: true,
+            child: const GameMessage(
+              'Fallaste. Otros equipos pueden robar…',
+              color: Brand.punkMagenta,
+            ),
+          )
+        else ...[
+          const GameMessage(
+            '¡Nadie la adivinó! Roba los puntos si sabes título y artista.',
+          ),
+          const SizedBox(height: 12),
+          PulseGlow(
+            color: Brand.punkMagenta,
+            active: affordable,
+            child: GameButton(
+              key: const Key('steal'),
+              label: '¡ROBAR PUNTOS! (−$cost pts)',
+              color: Brand.punkMagenta,
+              filled: true,
+              chevrons: true,
+              height: 72,
+              onPressed: affordable ? () => send('team:steal') : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (!affordable)
+            const Text(
+              'No te alcanzan los puntos',
+              key: Key('steal-unaffordable'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Brand.punkMagenta),
+            ),
+          Text(
+            '+${s.settings.pointsStealWin} si aciertas · '
+            '${s.settings.pointsStealFail} si fallas',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Brand.textSecondary),
           ),
         ],
       ],
@@ -248,4 +328,44 @@ TeamInfo? _teamById(TeamState s, String? id) {
     if (t.teamId == id) return t;
   }
   return null;
+}
+
+/// Botón rojo de Trivia: se deshabilita al pulsar (el servidor da el turno al primero).
+class _BuzzButton extends StatefulWidget {
+  const _BuzzButton({required this.onBuzz});
+
+  final Future<void> Function() onBuzz;
+
+  @override
+  State<_BuzzButton> createState() => _BuzzButtonState();
+}
+
+class _BuzzButtonState extends State<_BuzzButton> {
+  bool _pressed = false;
+
+  Future<void> _buzz() async {
+    setState(() => _pressed = true);
+    try {
+      await widget.onBuzz();
+    } catch (_) {
+      // Falló el envío: se puede reintentar; el error lo muestra GameButton.
+      if (mounted) setState(() => _pressed = false);
+      rethrow;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PulseGlow(
+    color: Brand.error,
+    active: !_pressed,
+    child: GameButton(
+      key: const Key('buzz'),
+      label: '¡RESPONDER!',
+      icon: Icons.notifications_active,
+      color: Brand.error,
+      filled: true,
+      height: 96,
+      onPressed: _pressed ? null : _buzz,
+    ),
+  );
 }

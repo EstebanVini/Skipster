@@ -4,6 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:skipster_app/core/api_client.dart';
+import 'package:skipster_app/core/app_exception.dart';
+import 'package:skipster_app/features/home/home_screen.dart';
+import 'package:skipster_app/features/lobby/join_screen.dart';
 import 'package:skipster_app/core/providers.dart';
 import 'package:skipster_app/core/session_store.dart';
 import 'package:skipster_app/models/models.dart';
@@ -14,9 +17,28 @@ import 'fake_transport.dart';
 import 'fixtures.dart';
 
 class _FakeApi extends ApiClient {
-  _FakeApi(this.owner);
+  _FakeApi(this.owner, {this.players = const [], this.roomFails = false});
   final String? owner;
+  final List<RegisteredPlayer> players;
+  final bool roomFails;
   final urls = <String>[];
+  final queries = <String>[];
+
+  @override
+  Future<List<RegisteredPlayer>> searchPlayers(String q) async {
+    queries.add(q);
+    return players;
+  }
+
+  @override
+  Future<RoomInfo> getRoom(String roomCode) async {
+    if (roomFails) throw const AppException('NETWORK', 'sin red');
+    return RoomInfo(
+      roomCode: roomCode,
+      joinable: true,
+      nextTeamName: 'Equipo 3',
+    );
+  }
 
   @override
   Future<PlaylistSummary> importPlaylist(String url) async {
@@ -194,7 +216,8 @@ void main() {
       await tester.pump();
       expect(find.text('Ana'), findsOneWidget);
       expect(find.text('Mix'), findsOneWidget);
-      expect(find.text('8 de 10 canciones válidas'), findsOneWidget);
+      expect(find.text('10 canciones'), findsOneWidget);
+      expect(find.textContaining('válidas'), findsNothing);
       expect(find.text('Estoy listo'), findsOneWidget);
 
       await tester.tap(find.text('Estoy listo'));
@@ -232,7 +255,7 @@ void main() {
     expect(t.emitted.last.event, 'host:update_settings');
     expect(t.emitted.last.data, {
       'roomCode': 'SKP-1234',
-      'turnTimerSeconds': 35,
+      'settings': {'turnTimerSeconds': 35},
     });
     // El valor mostrado es el del servidor: sigue en 30 hasta que llegue el estado.
     expect(
@@ -255,7 +278,7 @@ void main() {
     await tester.pump();
     expect(t.emitted.last.data, {
       'roomCode': 'SKP-1234',
-      'turnTimerSeconds': 30,
+      'settings': {'turnTimerSeconds': 30},
     });
   });
 
@@ -369,7 +392,7 @@ void main() {
           },
         ],
       });
-      expect(find.text('8 de 10 canciones válidas'), findsWidgets);
+      expect(find.textContaining('válidas'), findsNothing);
 
       // El servidor refleja el jugador; renombrar emite otro update_team.
       final st = base('team')
@@ -440,5 +463,160 @@ void main() {
     await tester.pump();
     final players = (t.emitted.last.data! as Map)['players']! as List;
     expect((players.last as Map)['name'], 'Jugador 2');
+  });
+
+  testWidgets('host: editor de ajustes envía parciales y oculta objetivos', (
+    tester,
+  ) async {
+    final t = await _pump(
+      tester,
+      const HostLobbyScreen(roomCode: 'SKP-1234'),
+      hostSession,
+    );
+    t.serverConnect();
+    await tester.pump();
+    t.serverEmit('room:state_host', base('host'));
+    await tester.pump();
+
+    expect(find.text('Objetivo de puntos'), findsOneWidget);
+    expect(find.text('Objetivo de cartas'), findsOneWidget);
+    await tester.tap(find.text('Trivia'));
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['settings'], {'gameMode': 'TRIVIA'});
+
+    await tester.tap(find.text('Solo puntos'));
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['settings'], {
+      'winCondition': 'POINTS',
+    });
+    // El servidor confirma: ahora no aplica el objetivo de cartas.
+    final st = base('host');
+    (st['settings']! as Map<String, Object?>)
+      ..['winCondition'] = 'POINTS'
+      ..['gameMode'] = 'TRIVIA';
+    t.serverEmit('room:state_host', st);
+    await tester.pump();
+    expect(find.text('Objetivo de cartas'), findsNothing);
+    expect(find.text('Objetivo de puntos'), findsOneWidget);
+    expect(
+      find.text('En Trivia el mazo siempre es Mezcladas.'),
+      findsOneWidget,
+    );
+
+    final plus = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Objetivo de puntos'),
+            matching: find.byType(Row),
+          )
+          .first,
+      matching: find.byTooltip('Más'),
+    );
+    await tester.tap(plus);
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['settings'], {'targetPoints': 1050});
+  });
+
+  testWidgets('equipo: buscar jugador registrado agrega todas sus playlists', (
+    tester,
+  ) async {
+    const session = Session(
+      role: SessionRole.team,
+      roomCode: 'SKP-1234',
+      token: '11111111-1111-4111-8111-111111111111',
+      teamId: 't2',
+    );
+    final api = _FakeApi(
+      null,
+      players: const [
+        RegisteredPlayer(
+          id: 'r1',
+          name: 'Luis',
+          playlists: [
+            PlaylistRef(id: 'a1', name: 'A', trackCount: 5),
+            PlaylistRef(id: 'a2', name: 'B', trackCount: 7),
+          ],
+        ),
+      ],
+    );
+    final t = await _pump(
+      tester,
+      const TeamLobbyScreen(roomCode: 'SKP-1234'),
+      session,
+      api: api,
+    );
+    t.serverConnect();
+    await tester.pump();
+    t.serverEmit('room:state_team', base('team')..['myTeamId'] = 't2');
+    await tester.pump();
+
+    final field = find.widgetWithText(TextField, 'Buscar jugador registrado');
+    await tester.enterText(field, 'L');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(api.queries, isEmpty);
+    await tester.enterText(field, 'Luc');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(api.queries, ['Luc']);
+    expect(find.text('2 playlists'), findsOneWidget);
+
+    await tester.tap(find.text('Luis'));
+    await tester.pump();
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['players'], [
+      {
+        'name': 'Ana',
+        'playlistIds': ['37i9dQZF1DXcBWIGoYBM5M'],
+      },
+      {
+        'name': 'Luis',
+        'playlistIds': ['a1', 'a2'],
+      },
+    ]);
+  });
+
+  testWidgets('unión: precarga nextTeamName y, si falla, queda vacío', (
+    tester,
+  ) async {
+    for (final fails in [false, true]) {
+      SharedPreferences.setMockInitialValues({});
+      final store = SessionStore(await SharedPreferences.getInstance());
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sessionStoreProvider.overrideWithValue(store),
+            apiClientProvider.overrideWithValue(
+              _FakeApi(null, roomFails: fails),
+            ),
+          ],
+          child: MaterialApp(home: JoinScreen(roomCode: 'SKP-1234$fails')),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      final f = tester.widget<TextField>(find.byType(TextField));
+      expect(f.controller!.text, fails ? '' : 'Equipo 3');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('home: sin ajustes ni eslogan; CREAR PARTIDA sin animación', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore(await SharedPreferences.getInstance());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sessionStoreProvider.overrideWithValue(store)],
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.text('Ordena las canciones en tu línea del tiempo'),
+      findsNothing,
+    );
+    expect(find.text('Ajustes de la partida'), findsNothing);
+    expect(find.text('CREAR PARTIDA'), findsOneWidget);
   });
 }

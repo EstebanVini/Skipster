@@ -80,3 +80,77 @@ class _CountdownState extends State<Countdown> {
     );
   }
 }
+
+/// Cuenta atrás de la ventana de robo: "Robo: Ns" (etiqueta semántica estable para el E2E).
+class StealCountdown extends StatefulWidget {
+  const StealCountdown({
+    super.key,
+    required this.endsAt,
+    required this.serverNow,
+    this.nowMs = _systemNowMs,
+  });
+
+  final int endsAt;
+  final int serverNow;
+
+  /// Reloj local; inyectable para pruebas.
+  final int Function() nowMs;
+
+  @override
+  State<StealCountdown> createState() => _StealCountdownState();
+}
+
+class _StealCountdownState extends State<StealCountdown> {
+  Timer? _timer;
+  late int _skew;
+
+  @override
+  void initState() {
+    super.initState();
+    _calibrate();
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didUpdateWidget(StealCountdown old) {
+    super.didUpdateWidget(old);
+    if (old.serverNow != widget.serverNow) _calibrate();
+  }
+
+  void _calibrate() => _skew = widget.serverNow - widget.nowMs();
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = widget.endsAt - (widget.nowMs() + _skew);
+    final seconds = ms <= 0 ? 0 : (ms / 1000).ceil();
+    final label = 'Robo: ${seconds}s';
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: Container(
+        key: const Key('steal-countdown'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        decoration: Brand.neonBox(
+          seconds > 0 ? Brand.punkMagenta : Brand.border,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: Brand.fontHeading,
+            fontWeight: FontWeight.w900,
+            fontSize: 28,
+            color: seconds > 0 ? Brand.punkMagenta : Brand.textDisabled,
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -9,7 +9,7 @@ import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/providers.dart';
 import '../../core/session_store.dart';
-import '../home/settings_editor.dart' show StepperRow;
+import 'settings_editor.dart';
 import '../../models/models.dart';
 import '../../shared/snack.dart';
 import '../../shared/widgets/neon_button.dart';
@@ -168,15 +168,11 @@ class _HostLobbyBody extends ConsumerWidget {
         const SizedBox(height: 16),
         Text('Ajustes', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
-        StepperRow(
-          label: 'Segundos por turno',
-          value: state.settings.turnTimerSeconds,
-          min: 10,
-          max: 300,
-          step: 5,
-          onChanged: (v) => guarded(context, () => service.updateTurnTimer(v)),
+        SettingsEditor(
+          settings: state.settings,
+          onChange: (partial) =>
+              guarded(context, () => service.updateSettings(partial)),
         ),
-        _SettingsChips(settings: state.settings),
         const SizedBox(height: 24),
         NeonButton(
           label: 'Iniciar partida',
@@ -291,41 +287,6 @@ class _TeamTile extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SettingsChips extends StatelessWidget {
-  const _SettingsChips({required this.settings});
-
-  final RoomSettings settings;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = settings;
-    final items = [
-      '${s.targetTimelineLength} cartas para ganar',
-      '${s.initialCards} cartas iniciales',
-      'Sí +${s.pointsExact}',
-      'Parcial +${s.pointsPartial}',
-      'Skip ${s.pointsSkipPenalty}',
-      'Bono +${s.pointsBonusWin} / ${s.pointsBonusFail}',
-      'Robo +${s.pointsStealWin} / ${s.pointsStealFail}',
-      if (s.bonusOnPartial) 'Bono también con Parcial',
-    ];
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final (n, i) in items.indexed)
-          FxEnter(
-            index: n,
-            child: NeonTag(
-              i,
-              color: n.isEven ? Brand.electricCyan : Brand.punkMagenta,
-            ),
-          ),
-      ],
     );
   }
 }

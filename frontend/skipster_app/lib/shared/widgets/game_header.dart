@@ -120,6 +120,13 @@ class _TeamChip extends StatelessWidget {
             '$cards/$target cartas',
             style: const TextStyle(color: Brand.textSecondary, fontSize: 12),
           ),
+          // Fichas de skip: solo si tiene.
+          if (team.skips > 0)
+            Text(
+              'Fichas skip: ${team.skips}',
+              key: Key('skips-${team.teamId}'),
+              style: const TextStyle(color: Brand.electricCyan, fontSize: 12),
+            ),
         ],
       ),
     );

@@ -11,12 +11,22 @@
  *  - `timerEndsAt` y `serverNow` salen como epoch en milisegundos.
  *  - `winnerTeamIds: string[]` en lugar de `winnerTeamId` para representar empates.
  *  - Evento extra `host:kick_team { roomCode, teamId }` (solo en LOBBY) para sacar equipos intrusos.
- *  - Eventos extra solo en LOBBY: `host:update_settings { roomCode, turnTimerSeconds }` y `host:cancel_room { roomCode }`
+ *  - Eventos extra solo en LOBBY: `host:update_settings { roomCode, settings: <parcial de ajustes> }` (se fusiona con los
+ *    actuales y se valida con `settingsSchema`; `INVALID_INPUT` si no cumple) y `host:cancel_room { roomCode }`
  *    (esta última avisa a los equipos con `room:error` `ROOM_CANCELLED` y borra la sala).
- *  - Flujo del turno: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → grade_turn YES/PARTIAL ⇒ TEAM_PLACEMENT → select_slot.
- *    grade_turn NO o timer vencido ⇒ STEAL_WINDOW (sin colocación); colocación incorrecta ⇒ STEAL_WINDOW.
- *    STEAL_WINDOW → team:steal (equipo no activo, el primero gana) → HOST_STEAL_GRADING → host:grade_steal → TURN_SUMMARY;
- *    o host:next_turn (nadie roba).
+ *  - `room:join_team.teamName` es opcional: sin nombre el servidor asigna `Equipo N` (único).
+ *  - Flujo clásico: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → grade_turn YES/PARTIAL ⇒ TEAM_PLACEMENT → select_slot.
+ *    grade_turn NO, timer vencido o colocación incorrecta ⇒ STEAL_WINDOW (5 s: `timerEndsAt`; al vencer el servidor
+ *    avanza solo al siguiente turno con STEAL_EXPIRED).
+ *    STEAL_WINDOW → team:steal (equipo no activo, paga `pointsStealCost`, el primero gana) → HOST_STEAL_GRADING →
+ *    host:grade_steal: aprobado ⇒ STEAL_PLACEMENT (el ladrón elige hueco con team:select_slot) → TURN_SUMMARY;
+ *    rechazado ⇒ `pointsStealFail` y TURN_SUMMARY. host:next_turn en STEAL_WINDOW = nadie roba.
+ *  - Modo TRIVIA (`gameMode`): `activeTeamIndex = -1` (sanitize: `activeTeamId: null`) hasta que un equipo envía
+ *    `team:buzz` en TURN_AUDIO_PLAYBACK o TRIVIA_BUZZ (audio ya cerrado); el primero toma el turno y arranca su timer
+ *    (TURN_GUESSING_TIMER). Falla (NO, timer, colocación incorrecta) ⇒ `pointsTriviaFail`. host:next_turn vale en TRIVIA_BUZZ.
+ *  - Skip: `Team.skips` son fichas (se gana 1 con grade YES o robo aprobado); con ficha no hay penalización.
+ *  - Mazo: cada canción del deck lleva `ownerTeamIds` (solo servidor; nunca sale por sanitize ni pasa a Turn.track).
+ *  - Victoria (NEXT_TURN): `winCondition` BOTH | POINTS | CARDS con `targetPoints` y `targetTimelineLength`.
  */
 import { z } from "zod";
 
@@ -27,8 +37,10 @@ export type Status =
   | "TEAM_PLACEMENT"
   | "BONUS_DECISION"
   | "HOST_BONUS_GRADING"
+  | "TRIVIA_BUZZ"
   | "STEAL_WINDOW"
   | "HOST_STEAL_GRADING"
+  | "STEAL_PLACEMENT"
   | "TURN_SUMMARY"
   | "GAME_OVER";
 export type Grade = "YES" | "PARTIAL" | "NO";
@@ -40,11 +52,17 @@ export const settingsObject = z.object({
   bonusOnPartial: z.boolean().default(false),
   pointsExact: z.int().min(0).max(1000).default(100),
   pointsPartial: z.int().min(0).max(1000).default(50),
-  pointsSkipPenalty: z.int().min(-1000).max(0).default(-25),
+  pointsSkipPenalty: z.int().min(-1000).max(0).default(-75),
   pointsBonusWin: z.int().min(0).max(1000).default(50),
   pointsBonusFail: z.int().min(-1000).max(0).default(-25),
   pointsStealWin: z.int().min(0).max(1000).default(50),
   pointsStealFail: z.int().min(-1000).max(0).default(-25),
+  pointsStealCost: z.int().min(0).max(1000).default(25),
+  pointsTriviaFail: z.int().min(-1000).max(0).default(-25),
+  gameMode: z.enum(["CLASSIC", "TRIVIA"]).default("CLASSIC"),
+  deckMode: z.enum(["MIXED", "OWN", "INVERTED"]).default("MIXED"),
+  winCondition: z.enum(["BOTH", "POINTS", "CARDS"]).default("BOTH"),
+  targetPoints: z.int().min(50).max(100000).default(1000),
 });
 export const settingsSchema = settingsObject
   // Si no, los equipos "ganan" con sus cartas iniciales en el primer turno.
@@ -67,6 +85,11 @@ export interface TurnTrack extends Card {
   sourcePlaylistOwner: string | null;
 }
 
+/** Canción del mazo: solo vive en el servidor. `ownerTeamIds` = equipos cuyas playlists la contienen. */
+export interface DeckTrack extends TurnTrack {
+  ownerTeamIds: string[];
+}
+
 export interface Player {
   playerId: string;
   name: string;
@@ -80,6 +103,8 @@ export interface Team {
   reconnectToken: string;
   isReady: boolean;
   score: number;
+  /** Fichas de Skip (gratis). */
+  skips: number;
   players: Player[];
   /** Siempre ordenada ascendentemente por releaseYear. */
   timeline: Card[];
@@ -87,6 +112,7 @@ export interface Team {
 
 export interface Turn {
   turnNumber: number;
+  /** -1 en modo TRIVIA hasta que un equipo pulsa el botón (`team:buzz`). */
   activeTeamIndex: number;
   track: TurnTrack | null;
   skipUsed: boolean;
@@ -98,6 +124,9 @@ export interface Turn {
   bonusApproved: boolean | null;
   stealerTeamId: string | null;
   stealApproved: boolean | null;
+  /** Hueco elegido por el ladrón en STEAL_PLACEMENT. */
+  stealSlotIndex: number | null;
+  stealTimelineCorrect: boolean | null;
 }
 
 export interface Match {
@@ -107,7 +136,7 @@ export interface Match {
   status: Status;
   settings: Settings;
   teams: Team[];
-  deck: { remaining: TurnTrack[]; usedTrackIds: string[] };
+  deck: { remaining: DeckTrack[]; usedTrackIds: string[] };
   currentTurn: Turn | null;
   /** Varios ids = empate (mazo agotado con puntajes iguales). */
   winnerTeamIds: string[];
@@ -144,7 +173,9 @@ export const payloads = {
   "host:grade_steal": z.object({ roomCode, approved: z.boolean() }),
   "host:next_turn": z.object({ roomCode }),
   "host:kick_team": z.object({ roomCode, teamId: z.uuid() }),
-  "host:update_settings": z.object({ roomCode, turnTimerSeconds: z.int().min(10).max(300) }),
+  "team:buzz": z.object({ roomCode }),
+  // ponytail: parcial sin validar aquí (`.partial()` de Zod 4 rellena defaults y pisaría ajustes); valida el motor con settingsSchema.
+  "host:update_settings": z.object({ roomCode, settings: z.record(z.string().max(40), z.unknown()) }),
   "host:cancel_room": z.object({ roomCode }),
 } as const;
 export type ClientEvent = keyof typeof payloads;

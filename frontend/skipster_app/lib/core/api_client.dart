@@ -33,6 +33,15 @@ class ApiClient {
     RoomInfo.fromJson,
   );
 
+  Future<List<RegisteredPlayer>> searchPlayers(String q) => _request(
+    () => _dio.get<Object?>('/api/players', queryParameters: {'q': q}),
+    (json) => switch (json) {
+      List<Object?>() =>
+        json.map(RegisteredPlayer.fromJson).toList(growable: false),
+      _ => throw FormatException('Invalid players list', json),
+    },
+  );
+
   Future<PlaylistSummary> importPlaylist(String url) => _request(
     () => _dio.post<Object?>('/api/playlists/import', data: {'url': url}),
     PlaylistSummary.fromJson,

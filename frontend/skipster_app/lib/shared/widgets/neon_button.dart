@@ -18,6 +18,7 @@ class NeonButton extends StatefulWidget {
     this.icon,
     this.chevrons = true,
     this.pulse = false,
+    this.animated = true,
     this.busy = false,
   });
 
@@ -29,6 +30,9 @@ class NeonButton extends StatefulWidget {
 
   /// Latido (escala + resplandor) para llamar a la acción cuando está disponible.
   final bool pulse;
+
+  /// `false`: sin bucle (ni chevrones deslizantes ni latido); el diseño se conserva estático.
+  final bool animated;
 
   /// Forzar estado ocupado desde fuera (además del propio del future).
   final bool busy;
@@ -63,6 +67,7 @@ class _NeonButtonState extends State<NeonButton>
   void _sync() {
     // Solo corre el bucle si hay algo que animar (chevrones o latido) y el botón está activo.
     final go =
+        widget.animated &&
         !reduceMotion(context) &&
         widget.onPressed != null &&
         !_busy &&
@@ -156,33 +161,34 @@ class _NeonButtonState extends State<NeonButton>
       style: style,
       child: content,
     );
-    return Squash(
-      child: AnimatedBuilder(
-        animation: _loop,
-        child: button,
-        builder: (_, child) {
-          final on = widget.onPressed != null;
-          // Latido: dos golpes por ciclo.
-          final beat = widget.pulse && on && !reduceMotion(context)
-              ? (_loop.value < 0.5
-                    ? Curves.easeOut.transform((_loop.value / 0.5).clamp(0, 1))
-                    : 0.0)
-              : 0.0;
-          return Transform.scale(
-            scale: 1 + 0.025 * beat,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(Brand.radiusM),
-                boxShadow: on
-                    ? Brand.glow(c, strength: 0.22 + 0.25 * beat)
-                    : null,
-              ),
-              child: child,
+    final glow = AnimatedBuilder(
+      animation: _loop,
+      child: button,
+      builder: (_, child) {
+        final on = widget.onPressed != null;
+        // Latido: dos golpes por ciclo.
+        final beat =
+            widget.animated && widget.pulse && on && !reduceMotion(context)
+            ? (_loop.value < 0.5
+                  ? Curves.easeOut.transform((_loop.value / 0.5).clamp(0, 1))
+                  : 0.0)
+            : 0.0;
+        return Transform.scale(
+          scale: 1 + 0.025 * beat,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Brand.radiusM),
+              boxShadow: on
+                  ? Brand.glow(c, strength: 0.22 + 0.25 * beat)
+                  : null,
             ),
-          );
-        },
-      ),
+            child: child,
+          ),
+        );
+      },
     );
+    // Sin animación tampoco hay rebote al presionar.
+    return widget.animated ? Squash(child: glow) : glow;
   }
 }
 
