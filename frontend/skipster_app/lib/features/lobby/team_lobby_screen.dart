@@ -10,8 +10,11 @@ import '../../core/providers.dart';
 import '../../core/session_store.dart';
 import '../../models/models.dart';
 import '../../shared/snack.dart';
+import '../../shared/widgets/neon_button.dart';
+import '../../shared/widgets/neon_plate.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/room_scaffold.dart';
+import '../../shared/widgets/vinyl_disc.dart';
 import '../team/team_game_screen.dart';
 import '../../shared/widgets/motion.dart';
 
@@ -107,13 +110,20 @@ class _TeamLobbyBody extends ConsumerWidget {
         Row(
           children: [
             Expanded(
-              child: Text(me.name, style: theme.textTheme.headlineSmall),
+              child: Text(
+                me.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineSmall,
+              ),
             ),
-            Chip(label: Text(me.isReady ? 'Listo' : 'Preparando')),
+            NeonReadyBadge(ready: me.isReady, pendingLabel: 'Preparando'),
           ],
         ),
         const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Text('Jugadores', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
         if (players.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
@@ -122,53 +132,58 @@ class _TeamLobbyBody extends ConsumerWidget {
             ),
           ),
         for (var i = 0; i < players.length; i++)
-          _PlayerCard(
-            key: ValueKey(me.players[i].playerId),
-            player: players[i],
-            onRename: (name) => mutate((all) {
-              final old = players[i].name;
-              if (name == old) return all;
-              if (all.any((p) => p.name != old && _sameName(p.name, name))) {
-                throw const AppException(
-                  'NAME_TAKEN',
-                  'Ya hay un jugador con ese nombre',
-                );
-              }
-              return [
-                for (final p in all)
-                  if (p.name == old)
-                    (name: name, playlistIds: p.playlistIds)
-                  else
-                    p,
-              ];
-            }),
-            onRemovePlayer: () => guarded(
-              context,
-              () => mutate(
-                (all) => [
+          FxEnter(
+            key: ValueKey('enter-${me.players[i].playerId}'),
+            index: i,
+            dx: i.isEven ? -0.1 : 0.1,
+            child: _PlayerCard(
+              key: ValueKey(me.players[i].playerId),
+              player: players[i],
+              onRename: (name) => mutate((all) {
+                final old = players[i].name;
+                if (name == old) return all;
+                if (all.any((p) => p.name != old && _sameName(p.name, name))) {
+                  throw const AppException(
+                    'NAME_TAKEN',
+                    'Ya hay un jugador con ese nombre',
+                  );
+                }
+                return [
                   for (final p in all)
-                    if (p.name != players[i].name) p,
-                ],
-              ),
-            ),
-            onRemovePlaylist: (id) => guarded(
-              context,
-              () => mutate(
-                (all) => editPlayer(
-                  all,
-                  players[i].name,
-                  (ids) => [
-                    for (final p in ids)
-                      if (p != id) p,
+                    if (p.name == old)
+                      (name: name, playlistIds: p.playlistIds)
+                    else
+                      p,
+                ];
+              }),
+              onRemovePlayer: () => guarded(
+                context,
+                () => mutate(
+                  (all) => [
+                    for (final p in all)
+                      if (p.name != players[i].name) p,
                   ],
                 ),
               ),
-            ),
-            onAddPlaylist: (id) => mutate(
-              (all) => editPlayer(
-                all,
-                players[i].name,
-                (ids) => ids.contains(id) ? ids : [...ids, id],
+              onRemovePlaylist: (id) => guarded(
+                context,
+                () => mutate(
+                  (all) => editPlayer(
+                    all,
+                    players[i].name,
+                    (ids) => [
+                      for (final p in ids)
+                        if (p != id) p,
+                    ],
+                  ),
+                ),
+              ),
+              onAddPlaylist: (id) => mutate(
+                (all) => editPlayer(
+                  all,
+                  players[i].name,
+                  (ids) => ids.contains(id) ? ids : [...ids, id],
+                ),
               ),
             ),
           ),
@@ -216,13 +231,14 @@ class _TeamLobbyBody extends ConsumerWidget {
           },
         ),
         const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: () => guarded(
-            context,
-            () => service.send('lobby:toggle_ready', {'isReady': !me.isReady}),
-          ),
-          icon: Icon(me.isReady ? Icons.undo : Icons.check),
-          label: Text(me.isReady ? 'Quitar "Listo"' : 'Estoy listo'),
+        NeonButton(
+          icon: me.isReady ? Icons.undo : Icons.check,
+          label: me.isReady ? 'Quitar "Listo"' : 'Estoy listo',
+          color: me.isReady ? Brand.punkMagenta : Brand.neonYellow,
+          pulse: !me.isReady && players.isNotEmpty,
+          chevrons: !me.isReady,
+          onPressed: () =>
+              service.send('lobby:toggle_ready', {'isReady': !me.isReady}),
         ),
         const SizedBox(height: 24),
         Text('Equipos en la sala', style: theme.textTheme.titleMedium),
@@ -230,15 +246,31 @@ class _TeamLobbyBody extends ConsumerWidget {
           PopIn(
             key: ValueKey('pop-${t.teamId}'),
             delay: PopIn.stagger(i),
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                t.isReady ? Icons.check_circle : Icons.hourglass_empty,
-                color: t.isReady ? Brand.neonYellow : null,
+            child: Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Brand.surface,
+                borderRadius: BorderRadius.circular(Brand.radiusM),
+                border: Border.all(
+                  color: t.teamId == state.myTeamId
+                      ? Brand.punkMagenta
+                      : Brand.border,
+                ),
               ),
-              title: Text(
-                t.teamId == state.myTeamId ? '${t.name} (tú)' : t.name,
+              child: Row(
+                children: [
+                  NeonAvatar(name: t.name, size: 36),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      t.teamId == state.myTeamId ? '${t.name} (tú)' : t.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  NeonReadyBadge(ready: t.isReady),
+                ],
               ),
             ),
           ),
@@ -265,60 +297,87 @@ class _PlayerCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Brand.surface,
+        borderRadius: BorderRadius.circular(Brand.radiusM),
+        border: Border.all(color: Brand.electricCyan.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Franja de casete: etiqueta de colores y carretes.
+          Container(
+            height: 6,
+            decoration: const BoxDecoration(
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(Brand.radiusM - 1),
+              ),
+              gradient: LinearGradient(
+                colors: [
+                  Brand.neonYellow,
+                  Brand.punkMagenta,
+                  Brand.electricCyan,
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.person),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _PlayerNameField(
-                    name: player.name,
-                    onRename: onRename,
-                  ),
+                Row(
+                  children: [
+                    const VinylDisc(size: 28, spinning: true),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PlayerNameField(
+                        name: player.name,
+                        onRename: onRename,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Quitar jugador',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: onRemovePlayer,
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: 'Quitar jugador',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: onRemovePlayer,
+                for (final id in player.playlistIds)
+                  _PlaylistTile(id: id, onRemove: () => onRemovePlaylist(id)),
+                const SizedBox(height: 8),
+                _AddPlaylistRow(
+                  onAdd: (url) async {
+                    final summary = await ref
+                        .read(apiClientProvider)
+                        .importPlaylist(url);
+                    if (summary.playableTracks == 0) {
+                      throw AppException(
+                        'NO_PLAYABLE_TRACKS',
+                        '"${summary.name}" no tiene canciones válidas',
+                      );
+                    }
+                    if (player.playlistIds.contains(summary.id)) {
+                      throw const AppException(
+                        'DUPLICATE_PLAYLIST',
+                        'Esa playlist ya está agregada',
+                      );
+                    }
+                    await onAddPlaylist(summary.id);
+                    if (context.mounted) {
+                      showMessage(
+                        context,
+                        '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
+                      );
+                    }
+                  },
                 ),
               ],
             ),
-            for (final id in player.playlistIds)
-              _PlaylistTile(id: id, onRemove: () => onRemovePlaylist(id)),
-            const SizedBox(height: 8),
-            _AddPlaylistRow(
-              onAdd: (url) async {
-                final summary = await ref
-                    .read(apiClientProvider)
-                    .importPlaylist(url);
-                if (summary.playableTracks == 0) {
-                  throw AppException(
-                    'NO_PLAYABLE_TRACKS',
-                    '"${summary.name}" no tiene canciones válidas',
-                  );
-                }
-                if (player.playlistIds.contains(summary.id)) {
-                  throw const AppException(
-                    'DUPLICATE_PLAYLIST',
-                    'Esa playlist ya está agregada',
-                  );
-                }
-                await onAddPlaylist(summary.id);
-                if (context.mounted) {
-                  showMessage(
-                    context,
-                    '${summary.playableTracks} de ${summary.totalTracks} canciones válidas',
-                  );
-                }
-              },
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -341,27 +400,87 @@ class _PlaylistTile extends ConsumerWidget {
       AsyncError() => ('Playlist $id', 'No se pudo cargar el resumen'),
       _ => ('Playlist…', 'Cargando'),
     };
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.library_music),
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(subtitle),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (summary is AsyncError)
-            IconButton(
-              tooltip: 'Reintentar',
-              icon: const Icon(Icons.refresh),
-              onPressed: () => ref.invalidate(playlistSummaryProvider(id)),
-            ),
-          IconButton(
-            tooltip: 'Quitar playlist',
-            icon: const Icon(Icons.close),
-            onPressed: onRemove,
+    final ratio = switch (summary) {
+      AsyncData(:final value) when value.totalTracks > 0 =>
+        value.playableTracks / value.totalTracks,
+      _ => null,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Brand.canvas,
+          borderRadius: BorderRadius.circular(Brand.radiusS),
+          border: Border.all(color: Brand.border),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 0, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.library_music,
+                    size: 20,
+                    color: Brand.neonYellow,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: Brand.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (summary is AsyncError)
+                    IconButton(
+                      tooltip: 'Reintentar',
+                      icon: const Icon(Icons.refresh),
+                      onPressed: () =>
+                          ref.invalidate(playlistSummaryProvider(id)),
+                    ),
+                  IconButton(
+                    tooltip: 'Quitar playlist',
+                    icon: const Icon(Icons.close),
+                    onPressed: onRemove,
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: ExcludeSemantics(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: ratio ?? 0),
+                    duration: reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 700),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, _) => ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: v,
+                        minHeight: 5,
+                        color: Brand.punkMagenta,
+                        backgroundColor: Brand.border,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -12,7 +12,10 @@ import '../../models/models.dart';
 import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/skipster_logo.dart';
-import '../../shared/widgets/vinyl_disc.dart';
+import '../../shared/widgets/fx_ambient.dart';
+import '../../shared/widgets/fx_turntable.dart';
+import '../../shared/widgets/neon_button.dart';
+import '../../shared/widgets/neon_plate.dart';
 import 'settings_editor.dart';
 import '../../shared/widgets/motion.dart';
 
@@ -84,19 +87,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: Stack(
-        children: [
-          // Vinilo decorativo muy tenue (vectorial, sin imágenes pesadas).
-          Positioned(
-            right: -90,
-            top: 120,
-            child: IgnorePointer(
-              child: Opacity(opacity: 0.07, child: const VinylDisc(size: 320)),
-            ),
-          ),
-          SafeArea(child: _content(theme)),
-        ],
-      ),
+      body: FxAmbient(child: SafeArea(child: _content(theme))),
     );
   }
 
@@ -104,80 +95,92 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return ResponsiveBody(
       children: [
         const SizedBox(height: 8),
-        const Center(child: SlamIn(child: SkipsterLogo.full(width: 300))),
-        const SizedBox(height: 8),
-        Text(
-          'Ordena las canciones en tu línea del tiempo',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: Brand.textSecondary,
+        const Center(child: SlamIn(child: SkipsterLogo.full(width: 280))),
+        const SizedBox(height: 4),
+        FxEnter(
+          index: 2,
+          child: Text(
+            'Ordena las canciones en tu línea del tiempo',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: Brand.textSecondary,
+            ),
           ),
         ),
-        const SizedBox(height: 32),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('SOY EL HOST', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 8),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('Ajustes de la partida'),
-                  subtitle: const Text(
-                    'Solo se pueden definir al crear la sala',
-                  ),
-                  children: [
-                    SettingsEditor(
-                      settings: _settings,
-                      onChanged: (s) => setState(() => _settings = s),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Squash(
-                  child: FilledButton.icon(
-                    onPressed: _busy ? null : _create,
-                    icon: const Icon(Icons.add),
-                    label: const Text('CREAR PARTIDA'),
-                  ),
-                ),
-              ],
+        const SizedBox(height: 12),
+        const FxEnter(index: 3, child: FxTurntable()),
+        const SizedBox(height: 20),
+        FxEnter(
+          index: 4,
+          dx: -0.15,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Brand.surface,
+              borderRadius: BorderRadius.circular(Brand.radiusM),
+              border: Border.all(color: Brand.border),
             ),
+            child: Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                shape: const Border(),
+                collapsedShape: const Border(),
+                leading: const Icon(Icons.tune, color: Brand.neonYellow),
+                title: const Text('Ajustes de la partida'),
+                subtitle: const Text('Solo se pueden definir al crear la sala'),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                children: [
+                  SettingsEditor(
+                    settings: _settings,
+                    onChanged: (s) => setState(() => _settings = s),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        FxEnter(
+          index: 5,
+          dx: -0.15,
+          child: NeonButton(
+            label: 'CREAR PARTIDA',
+            subtitle: 'Soy el host',
+            color: Brand.neonYellow,
+            pulse: true,
+            onPressed: _busy ? null : _create,
+          ),
+        ),
+        const SizedBox(height: 28),
+        FxEnter(
+          index: 6,
+          dx: 0.15,
+          child: TextField(
+            controller: _code,
+            textAlign: TextAlign.center,
+            textCapitalization: TextCapitalization.characters,
+            textInputAction: TextInputAction.go,
+            inputFormatters: [LengthLimitingTextInputFormatter(8)],
+            style: theme.textTheme.titleLarge?.copyWith(letterSpacing: 3),
+            decoration: const InputDecoration(
+              labelText: 'Código de sala',
+              hintText: 'SKP-1234',
+              prefixIcon: Icon(Icons.vpn_key_outlined),
+            ),
+            onSubmitted: (_) => _busy ? null : _join(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        FxEnter(
+          index: 7,
+          dx: 0.15,
+          child: NeonButton(
+            label: 'UNIRME COMO EQUIPO',
+            subtitle: 'Tengo un código',
+            color: Brand.punkMagenta,
+            onPressed: _busy ? null : _join,
           ),
         ),
         const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('TENGO UN CÓDIGO', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _code,
-                  textCapitalization: TextCapitalization.characters,
-                  textInputAction: TextInputAction.go,
-                  inputFormatters: [LengthLimitingTextInputFormatter(8)],
-                  decoration: const InputDecoration(
-                    labelText: 'Código de sala',
-                    hintText: 'SKP-1234',
-                  ),
-                  onSubmitted: (_) => _busy ? null : _join(),
-                ),
-                const SizedBox(height: 12),
-                Squash(
-                  child: OutlinedButton(
-                    onPressed: _busy ? null : _join,
-                    child: const Text('UNIRME COMO EQUIPO'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }

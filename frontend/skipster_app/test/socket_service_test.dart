@@ -78,6 +78,27 @@ void main() {
     },
   );
 
+  test('steal y gradeSteal emiten los eventos del contrato', () async {
+    final store = await _store(
+      session: const Session(
+        role: SessionRole.host,
+        roomCode: _code,
+        token: _token,
+      ),
+    );
+    final t = FakeTransport();
+    final service = _service(t, store, SessionRole.host)..connect();
+    t.serverConnect();
+    await pumpEventQueue();
+    await service.steal();
+    expect(t.emitted.last.event, 'team:steal');
+    expect(t.emitted.last.data, {'roomCode': _code});
+    await service.gradeSteal(true);
+    expect(t.emitted.last.event, 'host:grade_steal');
+    expect(t.emitted.last.data, {'roomCode': _code, 'approved': true});
+    service.dispose();
+  });
+
   test('el host re-emite room:join_host con hostToken', () async {
     final store = await _store(
       session: const Session(

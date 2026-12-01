@@ -41,7 +41,7 @@ Future<List<int>> _pump(
 void main() {
   for (final n in [1, 2, 5]) {
     testWidgets(
-      '$n cartas: tocar una tarjeta abre Antes/Después con sus huecos',
+      '$n cartas: Antes a la izquierda y Después a la derecha de la tarjeta',
       (tester) async {
         final years = [for (var i = 0; i < n; i++) 1970 + i * 10];
         final taps = await _pump(tester, years);
@@ -49,36 +49,56 @@ void main() {
         expect(find.text('Antes'), findsNothing);
         for (var i = 0; i < n; i++) {
           await tester.tap(find.byKey(Key('card-$i')));
-          await tester.pump();
+          await tester.pumpAndSettle();
           // Solo una tarjeta con flechas abiertas.
           expect(find.text('Antes'), findsOneWidget);
           expect(find.text('Después'), findsOneWidget);
+          final card = tester.getRect(find.byKey(Key('card-$i')));
+          final before = tester.getRect(find.byKey(Key('before-$i')));
+          final after = tester.getRect(find.byKey(Key('after-$i')));
+          expect(before.center.dx, lessThan(card.left));
+          expect(after.center.dx, greaterThan(card.right));
           await tester.tap(find.byKey(Key('before-$i')));
-          await tester.pump();
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(Key('card-$i')));
-          await tester.pump();
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(Key('after-$i')));
-          await tester.pump();
+          await tester.pumpAndSettle();
         }
         expect(taps, [
           for (var i = 0; i < n; i++) ...[i, i + 1],
         ]);
+        expect(find.text('Antes'), findsNothing);
       },
     );
   }
+
+  testWidgets('elegir flecha emite una sola vez aunque se toque repetido', (
+    tester,
+  ) async {
+    final taps = await _pump(tester, [1990, 2000]);
+    await tester.tap(find.byKey(const Key('card-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('after-0')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('after-0')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(taps, [1]);
+  });
 
   testWidgets('abrir otra tarjeta cierra la anterior; tocar de nuevo cierra', (
     tester,
   ) async {
     await _pump(tester, [1990, 2000]);
     await tester.tap(find.byKey(const Key('card-0')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('card-1')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('before-0')), findsNothing);
     expect(find.byKey(const Key('before-1')), findsOneWidget);
+    expect(find.text('Antes'), findsOneWidget);
     await tester.tap(find.byKey(const Key('card-1')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('Antes'), findsNothing);
   });
 
@@ -109,7 +129,7 @@ void main() {
     },
   );
 
-  for (final width in [360.0, 1000.0]) {
+  for (final width in [320.0, 360.0, 1000.0]) {
     testWidgets(
       '12 cartas a ${width.toInt()} px: fluye en filas sin desbordes',
       (tester) async {

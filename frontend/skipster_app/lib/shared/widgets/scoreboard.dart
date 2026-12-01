@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../models/models.dart';
 
 /// Marcador de todos los equipos: puntaje y cartas hacia la meta; resalta al equipo en turno.
@@ -19,44 +20,107 @@ class Scoreboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       alignment: WrapAlignment.center,
       children: [
         for (final t in teams)
-          Container(
+          _ScoreCard(
             key: Key('score-${t.teamId}'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: t.teamId == activeTeamId
-                  ? scheme.primaryContainer
-                  : scheme.surfaceContainer,
-              borderRadius: BorderRadius.circular(12),
-              border: t.teamId == myTeamId
-                  ? Border.all(color: scheme.secondary, width: 2)
-                  : null,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t.teamId == myTeamId ? '${t.name} (tú)' : t.name,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  '${t.score} pts',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                Text(
-                  '${t.timeline.length}/$targetCards cartas',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
+            team: t,
+            targetCards: targetCards,
+            active: t.teamId == activeTeamId,
+            mine: t.teamId == myTeamId,
+            theme: theme,
           ),
       ],
+    );
+  }
+}
+
+class _ScoreCard extends StatelessWidget {
+  const _ScoreCard({
+    super.key,
+    required this.team,
+    required this.targetCards,
+    required this.active,
+    required this.mine,
+    required this.theme,
+  });
+
+  final TeamInfo team;
+  final int targetCards;
+  final bool active;
+  final bool mine;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = team;
+    final accent = active
+        ? Brand.neonYellow
+        : (mine ? Brand.punkMagenta : Brand.border);
+    final ratio = targetCards <= 0
+        ? 0.0
+        : (t.timeline.length / targetCards).clamp(0.0, 1.0);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+      constraints: const BoxConstraints(minWidth: 104, maxWidth: 160),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Brand.surface,
+        borderRadius: BorderRadius.circular(Brand.radiusM),
+        border: Border.all(
+          color: accent,
+          width: active || mine ? Brand.neonBorderWidth : Brand.borderWidth,
+        ),
+        boxShadow: active ? Brand.glow(Brand.neonYellow, strength: 0.25) : null,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            mine ? '${t.name} (tú)' : t.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          // Puntaje que "salta" al cambiar.
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            transitionBuilder: (child, anim) => ScaleTransition(
+              scale: CurvedAnimation(parent: anim, curve: Curves.elasticOut),
+              child: child,
+            ),
+            child: Text(
+              '${t.score} pts',
+              key: ValueKey(t.score),
+              style: theme.textTheme.titleLarge?.copyWith(
+                color: active ? Brand.neonYellow : null,
+              ),
+            ),
+          ),
+          Text(
+            '${t.timeline.length}/$targetCards cartas',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 4),
+          ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 4,
+                color: Brand.punkMagenta,
+                backgroundColor: Brand.border,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

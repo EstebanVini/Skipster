@@ -145,9 +145,12 @@ void main() {
       );
       expect(find.byKey(const Key('skip')), findsNothing);
       await tester.tap(find.byKey(const Key('card-0')));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(seconds: 2));
       await tester.tap(find.byKey(const Key('after-0')));
-      await tester.pump();
+      await tester.pump(
+        const Duration(seconds: 2),
+      ); // la selección espera la animación
       expect(sent, ['team:select_slot {"slotIndex":1}']);
     });
 
@@ -187,6 +190,108 @@ void main() {
       expect(find.text('Song'), findsWidgets);
       expect(find.text('Respuesta: Sí'), findsOneWidget);
       expect(find.textContaining('Esperando al host'), findsOneWidget);
+    });
+  });
+
+  group('robo (equipo)', () {
+    testWidgets('STEAL_WINDOW activo: sin botón de robo, ve que falló', (
+      tester,
+    ) async {
+      await _pumpTeam(tester, 'STEAL_WINDOW');
+      expect(
+        find.text('Fallaste. Otros equipos pueden robar…'),
+        findsOneWidget,
+      );
+      expect(find.text('¡ROBAR PUNTOS!'), findsNothing);
+      expect(find.textContaining('Álbum:'), findsNothing);
+    });
+
+    testWidgets('STEAL_WINDOW inactivo: ¡ROBAR PUNTOS! emite team:steal', (
+      tester,
+    ) async {
+      final sent = await _pumpTeam(tester, 'STEAL_WINDOW', me: 't2');
+      expect(find.textContaining('+50 si aciertas'), findsOneWidget);
+      expect(find.textContaining('-25 si fallas'), findsOneWidget);
+      await tester.tap(find.text('¡ROBAR PUNTOS!'));
+      await tester.pump();
+      expect(sent, ['team:steal {}']);
+    });
+
+    testWidgets('HOST_STEAL_GRADING: ladrón y resto ven mensajes distintos', (
+      tester,
+    ) async {
+      await _pumpTeam(
+        tester,
+        'HOST_STEAL_GRADING',
+        me: 't2',
+        turnOverrides: {'stealerTeamId': 't2'},
+      );
+      expect(find.text('Dile al host el título y el artista'), findsOneWidget);
+      expect(find.text('¡ROBAR PUNTOS!'), findsNothing);
+    });
+
+    testWidgets('HOST_STEAL_GRADING: los demás ven quién roba', (tester) async {
+      await _pumpTeam(
+        tester,
+        'HOST_STEAL_GRADING',
+        turnOverrides: {'stealerTeamId': 't2'},
+      );
+      expect(find.text('Team t2 está robando…'), findsOneWidget);
+      expect(find.text('Dile al host el título y el artista'), findsNothing);
+    });
+
+    testWidgets('TURN_SUMMARY con robo aprobado muestra quién y puntos', (
+      tester,
+    ) async {
+      await _pumpTeam(
+        tester,
+        'TURN_SUMMARY',
+        track: track(),
+        turnOverrides: {
+          'hostGrade': 'NO',
+          'stealerTeamId': 't2',
+          'stealApproved': true,
+        },
+      );
+      expect(find.text('Team t2 robó la canción: +50 pts'), findsOneWidget);
+      expect(find.textContaining('Sin colocación'), findsOneWidget);
+    });
+
+    testWidgets('TURN_SUMMARY con robo fallado', (tester) async {
+      await _pumpTeam(
+        tester,
+        'TURN_SUMMARY',
+        track: track(),
+        turnOverrides: {'stealerTeamId': 't2', 'stealApproved': false},
+      );
+      expect(find.text('Team t2 falló el robo: -25 pts'), findsOneWidget);
+    });
+
+    testWidgets('sin desbordes a 360 px en estados clave', (tester) async {
+      for (final st in [
+        'TURN_GUESSING_TIMER',
+        'STEAL_WINDOW',
+        'TURN_SUMMARY',
+      ]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 2400);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TeamGameScreen(
+                state: TeamState.fromJson(
+                  _json('team', st, me: 't2', track: track()),
+                ),
+                send: (e, [d = const {}]) async {},
+                onExit: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 800));
+        expect(tester.takeException(), isNull, reason: st);
+      }
     });
   });
 
@@ -340,6 +445,36 @@ void main() {
       expect(find.text('Línea del tiempo de Team t1'), findsOneWidget);
     });
 
+    testWidgets('STEAL_WINDOW: ve la canción; Nadie roba emite next_turn', (
+      tester,
+    ) async {
+      final sent = await _pumpHost(tester, 'STEAL_WINDOW');
+      expect(find.text('Álbum: Album'), findsOneWidget);
+      await tester.tap(find.text('Nadie roba · siguiente turno'));
+      await tester.pump();
+      expect(sent, ['host:next_turn {}']);
+    });
+
+    testWidgets('HOST_STEAL_GRADING: ve al ladrón y Aprobar/Rechazar', (
+      tester,
+    ) async {
+      final sent = await _pumpHost(
+        tester,
+        'HOST_STEAL_GRADING',
+        turnOverrides: {'stealerTeamId': 't2'},
+      );
+      expect(find.textContaining('Team t2 roba'), findsOneWidget);
+      expect(find.text('Álbum: Album'), findsOneWidget);
+      await tester.tap(find.text('Aprobar'));
+      await tester.pump();
+      await tester.tap(find.text('Rechazar'));
+      await tester.pump();
+      expect(sent, [
+        'host:grade_steal {"approved":true}',
+        'host:grade_steal {"approved":false}',
+      ]);
+    });
+
     testWidgets('HOST_BONUS_GRADING: álbum visible y Aprobar/Rechazar', (
       tester,
     ) async {
@@ -355,11 +490,31 @@ void main() {
       ]);
     });
 
+    testWidgets('TURN_SUMMARY: No/tiempo vencido dice "Sin colocación"', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        'TURN_SUMMARY',
+        turnOverrides: {
+          'timelineCorrect': false,
+          'selectedSlotIndex': null,
+          'timerEndsAt': null,
+        },
+      );
+      expect(find.textContaining('Sin colocación'), findsOneWidget);
+      expect(find.textContaining('incorrecta'), findsNothing);
+    });
+
     testWidgets('TURN_SUMMARY: resultado y Siguiente turno', (tester) async {
       final sent = await _pumpHost(
         tester,
         'TURN_SUMMARY',
-        turnOverrides: {'timelineCorrect': false, 'timerEndsAt': null},
+        turnOverrides: {
+          'timelineCorrect': false,
+          'selectedSlotIndex': 0,
+          'timerEndsAt': null,
+        },
       );
       expect(find.textContaining('incorrecta'), findsOneWidget);
       await tester.tap(find.text('Siguiente turno'));

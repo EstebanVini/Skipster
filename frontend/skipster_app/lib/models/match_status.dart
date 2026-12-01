@@ -7,6 +7,8 @@ enum MatchStatus {
   teamPlacement,
   bonusDecision,
   hostBonusGrading,
+  stealWindow,
+  hostStealGrading,
   turnSummary,
   gameOver;
 
@@ -17,6 +19,8 @@ enum MatchStatus {
     'TEAM_PLACEMENT' => teamPlacement,
     'BONUS_DECISION' => bonusDecision,
     'HOST_BONUS_GRADING' => hostBonusGrading,
+    'STEAL_WINDOW' => stealWindow,
+    'HOST_STEAL_GRADING' => hostStealGrading,
     'TURN_SUMMARY' => turnSummary,
     'GAME_OVER' => gameOver,
     _ => throw FormatException('Unknown match status', value),

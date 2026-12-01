@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/brand.dart';
 import '../../models/models.dart';
+import '../../shared/widgets/game_widgets.dart';
 import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
 
@@ -62,17 +63,27 @@ class GameOverScreen extends StatelessWidget {
     final body = ResponsiveBody(
       children: [
         const PopIn(
-          child: Icon(Icons.emoji_events, size: 64, color: Brand.neonYellow),
+          child: Icon(Icons.emoji_events, size: 72, color: Brand.neonYellow),
         ),
-        Text(
-          switch (winners.length) {
-            0 => 'Fin de la partida',
-            1 => '¡Ganó ${winners.first}!',
-            _ => '¡Empate entre ${winners.join(' y ')}!',
-          },
-          key: const Key('winner-title'),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.headlineMedium,
+        const SizedBox(height: 8),
+        SlamIn(
+          drop: 90,
+          child: Text(
+            switch (winners.length) {
+              0 => 'Fin de la partida',
+              1 => '¡Ganó ${winners.first}!',
+              _ => '¡Empate entre ${winners.join(' y ')}!',
+            },
+            key: const Key('winner-title'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: Brand.fontHeading,
+              fontWeight: FontWeight.w900,
+              fontSize: 28,
+              height: 1.15,
+              color: Brand.neonYellow,
+            ),
+          ),
         ),
         const SizedBox(height: 24),
         Row(
@@ -97,9 +108,11 @@ class GameOverScreen extends StatelessWidget {
             trailing: Text('${r.team.score} pts'),
           ),
         const SizedBox(height: 24),
-        OutlinedButton(
-          onPressed: onExit,
-          child: const Text('Volver al inicio'),
+        GameButton(
+          label: 'Volver al inicio',
+          filled: true,
+          chevrons: true,
+          onPressed: () async => onExit(),
         ),
       ],
     );
@@ -161,24 +174,45 @@ class _PodiumBar extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
-            Text('${entry.team.score} pts'),
+            Text(
+              '${entry.team.score} pts',
+              style: const TextStyle(
+                color: Brand.neonYellow,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             const SizedBox(height: 4),
-            Container(
-              height: height,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(12),
+            // El podio sube desde 0 (tras el retardo de cada puesto).
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: height),
+              duration: reduceMotion(context)
+                  ? Duration.zero
+                  : Duration(milliseconds: 700 + delay.inMilliseconds),
+              curve: Interval(
+                delay.inMilliseconds / (700 + delay.inMilliseconds),
+                1,
+                curve: Curves.easeOutBack,
+              ),
+              builder: (_, h, child) => Container(
+                height: h < 0 ? 0 : h,
+                alignment: Alignment.center,
+                clipBehavior: Clip.hardEdge,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(12),
+                  ),
+                  boxShadow: rank == 1 ? Brand.glow(color) : null,
                 ),
+                child: h < 40 ? null : child,
               ),
               child: Text(
                 '$rank',
                 style: theme.textTheme.headlineMedium?.copyWith(
                   color: Brand.asphalt,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
             ),

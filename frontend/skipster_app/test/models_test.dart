@@ -5,7 +5,7 @@ import 'fixtures.dart';
 
 void main() {
   group('MatchStatus.parse', () {
-    test('parsea los 8 estados', () {
+    test('parsea los 10 estados', () {
       const wire = [
         'LOBBY',
         'TURN_AUDIO_PLAYBACK',
@@ -13,6 +13,8 @@ void main() {
         'TEAM_PLACEMENT',
         'BONUS_DECISION',
         'HOST_BONUS_GRADING',
+        'STEAL_WINDOW',
+        'HOST_STEAL_GRADING',
         'TURN_SUMMARY',
         'GAME_OVER',
       ];
@@ -47,6 +49,31 @@ void main() {
       expect(s.currentTurn?.track?.sourcePlaylistOwner, 'Ana');
       expect(s.currentTurn?.timerEndsAt, 1700000030000);
       expect(s.currentTurn?.hostGrade, isNull);
+    });
+
+    test('turno con robo y ajustes de robo', () {
+      final s = HostState.fromJson(
+        base(
+          'host',
+          status: 'HOST_STEAL_GRADING',
+          currentTurn: turn()
+            ..['stealerTeamId'] = 't2'
+            ..['stealApproved'] = true,
+        ),
+      );
+      expect(s.status, MatchStatus.hostStealGrading);
+      expect(s.currentTurn?.stealerTeamId, 't2');
+      expect(s.currentTurn?.stealApproved, isTrue);
+      expect(s.settings.pointsStealWin, 50);
+      expect(s.settings.pointsStealFail, -25);
+    });
+
+    test('rechaza un turno sin campos de robo', () {
+      final t = turn()..remove('stealerTeamId');
+      expect(
+        () => HostState.fromJson(base('host', currentTurn: t)),
+        throwsFormatException,
+      );
     });
 
     test('rechaza un payload de equipo', () {

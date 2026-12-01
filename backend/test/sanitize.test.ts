@@ -6,6 +6,16 @@ import { must, started, track } from "./helpers.js";
 
 const SECRET = track("secret", 1995);
 
+/** Estados del robo: el host marca NO y B roba. */
+function stealStates(): Match[] {
+  let m = started([track("next", 1980)], SECRET);
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  const win = m;
+  m = must(m, { type: "STEAL", teamId: "B" });
+  return [win, m];
+}
+
 /** Recorre todos los estados de un turno con bono. */
 function everyState(): Match[] {
   const states: Match[] = [];
@@ -46,6 +56,23 @@ test("la vista de equipo nunca filtra la canción activa antes de TURN_SUMMARY",
       if (revealed) assert.equal(view.currentTurn?.track?.spotifyId, SECRET.spotifyId);
     }
   }
+});
+
+test("en el robo los equipos no ven la canción pero el host sí", () => {
+  const states = stealStates();
+  assert.deepEqual(states.map((m) => m.status), ["STEAL_WINDOW", "HOST_STEAL_GRADING"]);
+  for (const m of states) {
+    for (const teamId of ["A", "B"]) {
+      const view = toTeamView(m, teamId);
+      const json = JSON.stringify(view);
+      assert.equal(view.currentTurn?.track, null);
+      for (const secret of [SECRET.spotifyId, SECRET.title, SECRET.artist, SECRET.album!, SECRET.coverUrl!, `"releaseYear":${SECRET.releaseYear}`]) {
+        assert.ok(!json.includes(secret), `${m.status}: ${secret} filtrado`);
+      }
+    }
+    assert.deepEqual(toHostView(m).currentTurn?.track, SECRET);
+  }
+  assert.equal(toTeamView(states[1]!, "A").currentTurn?.stealerTeamId, "B");
 });
 
 test("ninguna vista expone tokens, socketIds ni el mazo", () => {

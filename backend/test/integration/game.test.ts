@@ -207,7 +207,7 @@ test("app.close() no se cuelga con clientes conectados", async () => {
   s.disconnect();
 });
 
-test("timer autoritativo: se re-arma al reiniciar y expira hacia TEAM_PLACEMENT", async () => {
+test("timer autoritativo: se re-arma al reiniciar y expira hacia STEAL_WINDOW", async () => {
   const res = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const { roomCode } = (await res.json()) as { roomCode: string };
   const card = { spotifyId: "x", title: "x", artist: "x", album: null, releaseYear: 2000, coverUrl: null };
@@ -224,6 +224,7 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia TEAM_PLACEMENT"
           turnNumber: 1, activeTeamIndex: 0, track: { ...card, spotifyId: "y", sourcePlaylistOwner: null },
           skipUsed: false, selectedSlotIndex: null, timerEndsAt: new Date(Date.now() + 300),
           hostGrade: null, timelineCorrect: null, bonusAttempted: false, bonusApproved: null,
+          stealerTeamId: null, stealApproved: null,
         },
       },
     },
@@ -231,7 +232,7 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia TEAM_PLACEMENT"
   await built.game.recover();
   await new Promise((r) => setTimeout(r, 800));
   const after = await findMatch(roomCode);
-  assert.equal(after?.status, "TEAM_PLACEMENT");
+  assert.equal(after?.status, "STEAL_WINDOW");
   assert.equal(after?.currentTurn?.hostGrade, "NO");
   assert.equal(after?.currentTurn?.timerEndsAt, null);
 });
@@ -287,4 +288,46 @@ test("host:cancel_room falla fuera de LOBBY", async () => {
   assert.equal((await ack(host, "host:cancel_room", { roomCode })).code, "INVALID_STATE");
   assert.ok(await findMatch(roomCode));
   await matches().deleteOne({ roomCode });
+});
+
+test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
+  const { roomCode, hostToken } = await newRoom();
+  const host = await client();
+  const hostState = track<HostView>(host, "room:state_host");
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  const teams = await Promise.all(
+    ["ITEST Robo1", "ITEST Robo2"].map(async (teamName) => {
+      const s = await client();
+      const state = track<TeamView>(s, "room:state_team");
+      const leaks: string[] = [];
+      s.on("room:state_team", (v: TeamView) => {
+        if (v.status !== "TURN_SUMMARY" && v.status !== "GAME_OVER" && v.currentTurn?.track) leaks.push(v.status);
+      });
+      const r = await ack(s, "room:join_team", { roomCode, teamName });
+      await ack(s, "lobby:update_team", { roomCode, players: [{ name: "Ana", playlistIds: [PLAYLIST] }] });
+      await ack(s, "lobby:toggle_ready", { roomCode, isReady: true });
+      return { s, state, leaks, teamId: r.teamId! };
+    }),
+  );
+  assert.equal((await ack(host, "game:start", { roomCode })).ok, true);
+  let h = await hostState.until((v) => v.status === "TURN_AUDIO_PLAYBACK");
+  const active = h.currentTurn!.activeTeamId === teams[0]!.teamId ? teams[0]! : teams[1]!;
+  const thief = active === teams[0] ? teams[1]! : teams[0]!;
+  await ack(host, "host:embed_closed", { roomCode });
+  await hostState.until((v) => v.status === "TURN_GUESSING_TIMER");
+  assert.equal((await ack(host, "host:grade_turn", { roomCode, grade: "NO" })).ok, true);
+  const win = await thief.state.until((v) => v.status === "STEAL_WINDOW");
+  assert.equal(win.currentTurn!.track, null);
+  assert.equal((await ack(active.s, "team:steal", { roomCode })).code, "CANNOT_STEAL");
+  assert.equal((await ack(host, "team:steal", { roomCode })).code, "FORBIDDEN");
+  assert.equal((await ack(thief.s, "team:steal", { roomCode })).ok, true);
+  assert.equal((await ack(thief.s, "team:steal", { roomCode })).code, "INVALID_STATE");
+  h = await hostState.until((v) => v.status === "HOST_STEAL_GRADING");
+  assert.equal(h.currentTurn!.stealerTeamId, thief.teamId);
+  assert.equal((await ack(thief.s, "host:grade_steal", { roomCode, approved: true })).code, "FORBIDDEN");
+  assert.equal((await ack(host, "host:grade_steal", { roomCode, approved: true })).ok, true);
+  const summary = await thief.state.until((v) => v.status === "TURN_SUMMARY");
+  assert.equal(summary.teams.find((t) => t.teamId === thief.teamId)!.score, 50);
+  assert.ok(summary.currentTurn!.track);
+  assert.deepEqual([...teams[0]!.leaks, ...teams[1]!.leaks], []);
 });

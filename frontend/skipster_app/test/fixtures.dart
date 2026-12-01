@@ -5,10 +5,11 @@ Map<String, Object?> settings() => {
   'bonusOnPartial': false,
   'pointsExact': 100,
   'pointsPartial': 50,
-  'pointsTimelineOnly': 25,
   'pointsSkipPenalty': -25,
   'pointsBonusWin': 50,
   'pointsBonusFail': -25,
+  'pointsStealWin': 50,
+  'pointsStealFail': -25,
 };
 
 Map<String, Object?> card({String id = 'abc', int year = 1999}) => {
@@ -46,6 +47,8 @@ Map<String, Object?> turn({Object? track}) => {
   'timelineCorrect': null,
   'bonusAttempted': false,
   'bonusApproved': null,
+  'stealerTeamId': null,
+  'stealApproved': null,
   'track': track,
 };
 

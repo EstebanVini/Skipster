@@ -272,24 +272,26 @@ void main() {
     t.serverEmit('room:state_host', base('host'));
     await tester.pump();
 
+    // Hay animaciones en bucle (ondas, latido): no se usa pumpAndSettle.
     await tester.tap(find.text('Cancelar sala'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('¿Cancelar la sala?'), findsOneWidget);
 
     // "Volver" no emite nada.
     await tester.tap(find.text('Volver'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
     expect(t.emitted.where((e) => e.event == 'host:cancel_room'), isEmpty);
 
     await tester.tap(find.text('Cancelar sala'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(
       find.descendant(
         of: find.byType(AlertDialog),
         matching: find.text('Cancelar sala'),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     expect(t.emitted.last.event, 'host:cancel_room');
     expect(t.emitted.last.data, {'roomCode': 'SKP-1234'});
     expect(find.text('HOME'), findsOneWidget);

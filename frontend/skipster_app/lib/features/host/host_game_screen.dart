@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../core/socket_service.dart';
 import '../../models/models.dart';
-import '../../shared/widgets/async_button.dart';
-import '../../shared/widgets/countdown.dart';
-import '../../shared/widgets/vinyl_disc.dart';
+import '../../shared/widgets/game_header.dart';
+import '../../shared/widgets/game_turn_result.dart';
+import '../../shared/widgets/game_widgets.dart';
+import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
-import '../../shared/widgets/scoreboard.dart';
 import '../../shared/widgets/spotify_embed/spotify_embed_player.dart';
-import '../../shared/widgets/track_details.dart';
-import '../../shared/widgets/turn_result.dart';
 import '../team/game_over_screen.dart';
 import '../team/timeline_view.dart';
 
@@ -91,11 +90,14 @@ class _HostGameScreenState extends State<HostGameScreen> {
     final track = turn?.track;
     final theme = Theme.of(context);
 
+    final stealer = _teamOf(s, turn?.stealerTeamId);
     final Widget action = switch (s.status) {
       MatchStatus.lobby => const SizedBox.shrink(),
-      MatchStatus.turnAudioPlayback => AsyncButton(
+      MatchStatus.turnAudioPlayback => GameButton(
         icon: Icons.play_circle,
         label: 'Reproducir canción',
+        filled: true,
+        chevrons: true,
         onPressed: _openEmbed,
       ),
       MatchStatus.turnGuessingTimer => _GradeButtons(
@@ -105,65 +107,73 @@ class _HostGameScreenState extends State<HostGameScreen> {
       ),
       MatchStatus.teamPlacement => Column(
         children: [
-          const Text(
-            'El equipo está colocando la canción…',
-            textAlign: TextAlign.center,
-          ),
+          const GameMessage('El equipo está colocando la canción…'),
           // Salida si el equipo activo se desconectó: el servidor solo la acepta en ese caso.
           if (team != null && !team.connected) ...[
             const SizedBox(height: 8),
-            AsyncButton(
+            GameButton(
               label: 'Saltar turno (equipo desconectado)',
               icon: Icons.skip_next,
+              color: Brand.punkMagenta,
               onPressed: () => widget.send('host:next_turn', {}),
             ),
           ],
         ],
       ),
-      MatchStatus.bonusDecision => const Text(
+      MatchStatus.bonusDecision => const GameMessage(
         'El equipo decide si intenta adivinar el álbum…',
-        textAlign: TextAlign.center,
       ),
-      MatchStatus.hostBonusGrading => Row(
+      MatchStatus.hostBonusGrading => _ApproveReject(
+        onGrade: (ok) => widget.send('host:grade_bonus', {'approved': ok}),
+      ),
+      MatchStatus.stealWindow => Column(
         children: [
-          Expanded(
-            child: AsyncButton(
-              label: 'Aprobar',
-              icon: Icons.check,
-              onPressed: () =>
-                  widget.send('host:grade_bonus', {'approved': true}),
-            ),
+          const GameMessage('Otros equipos pueden robar los puntos…'),
+          const SizedBox(height: 12),
+          GameButton(
+            label: 'Nadie roba · siguiente turno',
+            icon: Icons.skip_next,
+            color: Brand.electricCyan,
+            onPressed: () => widget.send('host:next_turn'),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: AsyncButton(
-              label: 'Rechazar',
-              icon: Icons.close,
-              outlined: true,
-              onPressed: () =>
-                  widget.send('host:grade_bonus', {'approved': false}),
-            ),
+        ],
+      ),
+      MatchStatus.hostStealGrading => Column(
+        children: [
+          GameMessage(
+            '${stealer?.name ?? 'Un equipo'} roba. Debe decir título y artista.',
+            color: Brand.punkMagenta,
+          ),
+          const SizedBox(height: 12),
+          _ApproveReject(
+            onGrade: (ok) => widget.send('host:grade_steal', {'approved': ok}),
           ),
         ],
       ),
       MatchStatus.turnSummary => Column(
         children: [
-          if (turn != null) TurnResult(turn: turn),
+          if (turn != null)
+            GameTurnResult(turn: turn, teams: s.teams, settings: s.settings),
           const SizedBox(height: 12),
-          AsyncButton(
+          GameButton(
             label: 'Siguiente turno',
             icon: Icons.skip_next,
+            filled: true,
+            chevrons: true,
             onPressed: () => widget.send('host:next_turn'),
           ),
         ],
       ),
       MatchStatus.gameOver => const SizedBox.shrink(),
     };
+    final playing =
+        s.status == MatchStatus.turnAudioPlayback ||
+        s.status == MatchStatus.turnGuessingTimer;
 
     return ResponsiveBody(
       maxWidth: 900,
       children: [
-        Scoreboard(
+        GameHeader(
           teams: s.teams,
           targetCards: s.settings.targetTimelineLength,
           activeTeamId: turn?.activeTeamId,
@@ -173,32 +183,37 @@ class _HostGameScreenState extends State<HostGameScreen> {
           Text(
             'Turno ${turn!.turnNumber}: ${team.name}',
             textAlign: TextAlign.center,
-            style: theme.textTheme.titleLarge,
+            style: const TextStyle(
+              fontFamily: Brand.fontHeading,
+              fontWeight: FontWeight.w900,
+              fontSize: 24,
+              color: Brand.white,
+            ),
           ),
         if (team != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            // Gira mientras suena la canción del turno (AUDIO_PLAYBACK).
-            child: Center(
-              child: VinylDisc(
-                size: 72,
-                spinning: s.status == MatchStatus.turnAudioPlayback,
-              ),
-            ),
+            padding: const EdgeInsets.only(top: 12),
+            // Gira y suena mientras la canción está en juego.
+            child: GameTurntable(playing: playing, size: 104),
           ),
         if (s.status == MatchStatus.turnGuessingTimer &&
-            turn?.timerEndsAt != null)
-          Center(
-            child: Countdown(
-              endsAt: turn!.timerEndsAt!,
-              serverNow: s.serverNow,
-              style: theme.textTheme.displayMedium,
-            ),
+            turn?.timerEndsAt != null) ...[
+          const SizedBox(height: 12),
+          GameTimer(
+            endsAt: turn!.timerEndsAt!,
+            serverNow: s.serverNow,
+            totalSeconds: s.settings.turnTimerSeconds,
           ),
-        const SizedBox(height: 8),
-        if (track != null) TrackDetails(track: track),
+        ],
         const SizedBox(height: 12),
-        action,
+        if (track != null) PopIn(child: GameCassette(track: track)),
+        const SizedBox(height: 12),
+        GameSwitcher(
+          child: KeyedSubtree(
+            key: ValueKey('${s.status.name}-${turn?.stealerTeamId}'),
+            child: action,
+          ),
+        ),
         if (team != null) ...[
           const SizedBox(height: 16),
           Text(
@@ -217,6 +232,43 @@ class _HostGameScreenState extends State<HostGameScreen> {
       ],
     );
   }
+}
+
+TeamInfo? _teamOf(HostState s, String? id) {
+  for (final t in s.teams) {
+    if (t.teamId == id) return t;
+  }
+  return null;
+}
+
+/// Aprobar/Rechazar (bono y robo).
+class _ApproveReject extends StatelessWidget {
+  const _ApproveReject({required this.onGrade});
+
+  final Future<void> Function(bool approved) onGrade;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: GameButton(
+          label: 'Aprobar',
+          icon: Icons.check,
+          filled: true,
+          onPressed: () => onGrade(true),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: GameButton(
+          label: 'Rechazar',
+          icon: Icons.close,
+          color: Brand.punkMagenta,
+          onPressed: () => onGrade(false),
+        ),
+      ),
+    ],
+  );
 }
 
 TeamInfo? _activeTeam(HostState s) {
@@ -277,26 +329,33 @@ class _GradeButtonsState extends State<_GradeButtons> {
     final enabled =
         endsAt == null ||
         endsAt - (DateTime.now().millisecondsSinceEpoch + _skew) > 0;
-    Widget button(String label, String grade, {bool outlined = false}) =>
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: AsyncButton(
-              label: label,
-              outlined: outlined,
-              onPressed: enabled ? () => widget.onGrade(grade) : null,
-            ),
-          ),
-        );
+    Widget button(
+      String label,
+      String grade,
+      Color color, {
+      bool filled = false,
+    }) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: GameButton(
+          label: label,
+          color: color,
+          filled: filled,
+          chevrons: true,
+          height: 60,
+          onPressed: enabled ? () => widget.onGrade(grade) : null,
+        ),
+      ),
+    );
     return Column(
       children: [
-        const Text('¿Adivinó título y artista?'),
+        const GameMessage('¿Adivinó título y artista?'),
         const SizedBox(height: 8),
         Row(
           children: [
-            button('Sí', 'YES'),
-            button('Parcial', 'PARTIAL', outlined: true),
-            button('No', 'NO', outlined: true),
+            button('Sí', 'YES', Brand.neonYellow, filled: true),
+            button('Parcial', 'PARTIAL', Brand.electricCyan),
+            button('No', 'NO', Brand.punkMagenta),
           ],
         ),
       ],

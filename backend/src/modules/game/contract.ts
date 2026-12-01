@@ -13,7 +13,10 @@
  *  - Evento extra `host:kick_team { roomCode, teamId }` (solo en LOBBY) para sacar equipos intrusos.
  *  - Eventos extra solo en LOBBY: `host:update_settings { roomCode, turnTimerSeconds }` y `host:cancel_room { roomCode }`
  *    (esta última avisa a los equipos con `room:error` `ROOM_CANCELLED` y borra la sala).
- *  - Flujo del turno: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → (grade_turn | timer expira ⇒ NO) TEAM_PLACEMENT → select_slot.
+ *  - Flujo del turno: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → grade_turn YES/PARTIAL ⇒ TEAM_PLACEMENT → select_slot.
+ *    grade_turn NO o timer vencido ⇒ STEAL_WINDOW (sin colocación); colocación incorrecta ⇒ STEAL_WINDOW.
+ *    STEAL_WINDOW → team:steal (equipo no activo, el primero gana) → HOST_STEAL_GRADING → host:grade_steal → TURN_SUMMARY;
+ *    o host:next_turn (nadie roba).
  */
 import { z } from "zod";
 
@@ -24,6 +27,8 @@ export type Status =
   | "TEAM_PLACEMENT"
   | "BONUS_DECISION"
   | "HOST_BONUS_GRADING"
+  | "STEAL_WINDOW"
+  | "HOST_STEAL_GRADING"
   | "TURN_SUMMARY"
   | "GAME_OVER";
 export type Grade = "YES" | "PARTIAL" | "NO";
@@ -35,10 +40,11 @@ export const settingsObject = z.object({
   bonusOnPartial: z.boolean().default(false),
   pointsExact: z.int().min(0).max(1000).default(100),
   pointsPartial: z.int().min(0).max(1000).default(50),
-  pointsTimelineOnly: z.int().min(0).max(1000).default(25),
   pointsSkipPenalty: z.int().min(-1000).max(0).default(-25),
   pointsBonusWin: z.int().min(0).max(1000).default(50),
   pointsBonusFail: z.int().min(-1000).max(0).default(-25),
+  pointsStealWin: z.int().min(0).max(1000).default(50),
+  pointsStealFail: z.int().min(-1000).max(0).default(-25),
 });
 export const settingsSchema = settingsObject
   // Si no, los equipos "ganan" con sus cartas iniciales en el primer turno.
@@ -90,6 +96,8 @@ export interface Turn {
   timelineCorrect: boolean | null;
   bonusAttempted: boolean;
   bonusApproved: boolean | null;
+  stealerTeamId: string | null;
+  stealApproved: boolean | null;
 }
 
 export interface Match {
@@ -132,6 +140,8 @@ export const payloads = {
   "host:grade_turn": z.object({ roomCode, grade: z.enum(["YES", "PARTIAL", "NO"]) }),
   "team:bonus_decision": z.object({ roomCode, attemptBonus: z.boolean() }),
   "host:grade_bonus": z.object({ roomCode, approved: z.boolean() }),
+  "team:steal": z.object({ roomCode }),
+  "host:grade_steal": z.object({ roomCode, approved: z.boolean() }),
   "host:next_turn": z.object({ roomCode }),
   "host:kick_team": z.object({ roomCode, teamId: z.uuid() }),
   "host:update_settings": z.object({ roomCode, turnTimerSeconds: z.int().min(10).max(300) }),

@@ -314,6 +314,13 @@ class SocketService {
   Future<void> updateTurnTimer(int seconds) =>
       send('host:update_settings', {'turnTimerSeconds': seconds});
 
+  /// Equipo no activo intenta robar (`team:steal`); el primero en llegar gana.
+  Future<void> steal() => send('team:steal');
+
+  /// El host aprueba o rechaza el robo (`host:grade_steal`).
+  Future<void> gradeSteal(bool approved) =>
+      send('host:grade_steal', {'approved': approved});
+
   /// Cancela la sala (solo host, solo en LOBBY).
   Future<void> cancelRoom() => send('host:cancel_room');
 

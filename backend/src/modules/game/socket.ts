@@ -240,6 +240,8 @@ export function createGameServer(io: Server) {
       "host:grade_turn": () => ({ type: "GRADE_TURN", grade: p.grade as "YES" | "PARTIAL" | "NO" }),
       "team:bonus_decision": () => ({ type: "BONUS_DECISION", teamId, attempt: p.attemptBonus as boolean }),
       "host:grade_bonus": () => ({ type: "GRADE_BONUS", approved: p.approved as boolean }),
+      "team:steal": () => ({ type: "STEAL", teamId }),
+      "host:grade_steal": () => ({ type: "GRADE_STEAL", approved: p.approved as boolean }),
       "host:next_turn": () => ({ type: "NEXT_TURN" }),
       "host:kick_team": () => ({ type: "KICK_TEAM", teamId: p.teamId as string }),
       "host:update_settings": () => ({ type: "UPDATE_SETTINGS", turnTimerSeconds: p.turnTimerSeconds as number }),

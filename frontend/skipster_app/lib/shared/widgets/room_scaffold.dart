@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/session_store.dart';
 import '../../models/models.dart';
 import '../snack.dart';
+import 'fx_ambient.dart';
 import 'skipster_app_bar.dart';
 import 'splash_screen.dart';
 import '../../core/brand.dart';
@@ -80,38 +81,40 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
 
     return Scaffold(
       appBar: skipsterAppBar(title),
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (!connected && state.hasValue)
-              Container(
-                width: double.infinity,
-                color: Theme.of(context).colorScheme.errorContainer,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  'Conectando con la sala…',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onErrorContainer,
-                    fontFamily: Brand.fontBody,
+      body: FxAmbient(
+        child: SafeArea(
+          child: Column(
+            children: [
+              if (!connected && state.hasValue)
+                Container(
+                  width: double.infinity,
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'Conectando con la sala…',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                      fontFamily: Brand.fontBody,
+                    ),
                   ),
                 ),
+              Expanded(
+                child: switch (state) {
+                  AsyncData(value: final T s) => builder(context, s),
+                  AsyncData() => const Center(child: Text('Estado inesperado')),
+                  AsyncError() => const Center(
+                    child: Text('No se pudo leer el estado de la sala'),
+                  ),
+                  _ => SplashScreen(
+                    message: connected
+                        ? 'Cargando sala…'
+                        : 'Conectando con la sala…',
+                  ),
+                },
               ),
-            Expanded(
-              child: switch (state) {
-                AsyncData(value: final T s) => builder(context, s),
-                AsyncData() => const Center(child: Text('Estado inesperado')),
-                AsyncError() => const Center(
-                  child: Text('No se pudo leer el estado de la sala'),
-                ),
-                _ => SplashScreen(
-                  message: connected
-                      ? 'Cargando sala…'
-                      : 'Conectando con la sala…',
-                ),
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

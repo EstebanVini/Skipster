@@ -75,21 +75,21 @@ test("turno completo: acierto + Sí → bono aprobado mantiene carta y suma", ()
   assert.equal(m.currentTurn?.track?.spotifyId, "next");
 });
 
-test("puntuación: Parcial +50 sin bono, No +25, colocación incorrecta 0 y descarta", () => {
-  for (const [grade, pts] of [["PARTIAL", 50], ["NO", 25]] as const) {
+test("puntuación: Parcial +50 sin bono; colocación incorrecta 0, sin carta y abre robo", () => {
+  {
     let m = started([], track("song", 2010));
     m = must(m, { type: "EMBED_CLOSED" });
-    m = must(m, { type: "GRADE_TURN", grade });
+    m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
     m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 });
     assert.equal(m.status, "TURN_SUMMARY");
-    assert.equal(m.teams[0]!.score, pts);
+    assert.equal(m.teams[0]!.score, 50);
     assert.equal(m.teams[0]!.timeline.length, 2);
   }
   let m = started([], track("song", 2010));
   m = must(m, { type: "EMBED_CLOSED" });
   m = must(m, { type: "GRADE_TURN", grade: "YES" });
   m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 }); // 2010 antes de 2000: incorrecto
-  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.status, "STEAL_WINDOW");
   assert.equal(m.currentTurn?.timelineCorrect, false);
   assert.equal(m.teams[0]!.score, 0);
   assert.equal(m.teams[0]!.timeline.length, 1);
@@ -123,21 +123,21 @@ test("skip con mazo vacío falla sin cobrar", () => {
   assert.equal(r.ok || r.code, "DECK_EMPTY");
 });
 
-test("timer: expiración prematura se ignora; al vencer pasa a TEAM_PLACEMENT con hostGrade NO", () => {
+test("timer: expiración prematura se ignora; al vencer pasa a STEAL_WINDOW con hostGrade NO", () => {
   let m = started([], track("song", 1995));
   m = must(m, { type: "EMBED_CLOSED" }, new Date(0));
   const early = apply(m, { type: "TIMER_EXPIRED" }, new Date(10_000));
   assert.equal(early.ok || early.code, "TIMER_NOT_EXPIRED");
   m = must(m, { type: "TIMER_EXPIRED" }, new Date(30_000));
-  assert.equal(m.status, "TEAM_PLACEMENT");
+  assert.equal(m.status, "STEAL_WINDOW");
   assert.equal(m.currentTurn?.hostGrade, "NO");
   assert.equal(m.currentTurn?.timerEndsAt, null);
-  // El host ya no puede calificar; el equipo aún coloca y gana el punto de "solo línea".
   const late = apply(m, { type: "GRADE_TURN", grade: "YES" }, new Date(30_001));
   assert.equal(late.ok || late.code, "INVALID_STATE");
-  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
-  assert.equal(m.currentTurn?.timelineCorrect, true);
-  assert.equal(m.teams[0]!.score, 25);
+  const place = apply(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 }, new Date(30_001));
+  assert.equal(place.ok || place.code, "INVALID_STATE");
+  assert.equal(m.teams[0]!.timeline.length, 1);
+  assert.equal(m.teams[0]!.score, 0);
 });
 
 test("grade antes de expirar detiene el timer; una expiración tardía falla", () => {
@@ -168,13 +168,14 @@ test("línea vacía (initialCards 0) acepta el slot 0 y la línea persiste entre
   let m = started([track("next", 1980)], track("song", 1995), { initialCards: 0 });
   assert.deepEqual(m.teams.map((t) => t.timeline.length), [0, 0]);
   m = must(m, { type: "EMBED_CLOSED" });
-  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
   m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
   assert.equal(m.currentTurn?.timelineCorrect, true);
-  assert.equal(m.teams[0]!.score, 25);
+  assert.equal(m.teams[0]!.score, 100);
+  m = must(m, { type: "BONUS_DECISION", teamId: "A", attempt: false });
   m = must(m, { type: "NEXT_TURN" }); // turno de B
   m = must(m, { type: "EMBED_CLOSED" });
-  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
   m = must(m, { type: "SELECT_SLOT", teamId: "B", slotIndex: 0 });
   assert.deepEqual(m.teams.map((t) => t.timeline.map((c) => c.releaseYear)), [[1995], [1980]]);
 });
@@ -202,7 +203,7 @@ test("acciones fuera de estado son rechazadas sin mutar", () => {
 test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaje", () => {
   let m = started([track("x", 1950)], track("song", 1995), { targetTimelineLength: 2 });
   m = must(m, { type: "EMBED_CLOSED" });
-  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
   m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
   m = must(m, { type: "NEXT_TURN" });
   assert.equal(m.status, "GAME_OVER");
@@ -210,7 +211,7 @@ test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaj
 
   let n = started([], track("song", 1995));
   n = must(n, { type: "EMBED_CLOSED" });
-  n = must(n, { type: "GRADE_TURN", grade: "NO" });
+  n = must(n, { type: "GRADE_TURN", grade: "PARTIAL" });
   n = must(n, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
   n = must(n, { type: "NEXT_TURN" });
   assert.equal(n.status, "GAME_OVER");
@@ -220,9 +221,9 @@ test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaj
 test("mazo agotado con empate → varios ganadores", () => {
   let m = started([], track("song", 1995));
   m = must(m, { type: "EMBED_CLOSED" });
-  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
   m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 }); // 1995 después de 2000: incorrecto, 0 pts
-  m = must(m, { type: "NEXT_TURN" });
+  m = must(m, { type: "NEXT_TURN" }); // STEAL_WINDOW: nadie roba
   assert.equal(m.status, "GAME_OVER");
   assert.deepEqual(m.winnerTeamIds, ["A", "B"]);
 });
@@ -239,7 +240,7 @@ test("calificar tras vencer el tiempo (antes de TIMER_EXPIRED) cuenta como NO", 
   m = must(m, { type: "EMBED_CLOSED" }, new Date(0));
   m = must(m, { type: "GRADE_TURN", grade: "YES" }, new Date(31_000));
   assert.equal(m.currentTurn?.hostGrade, "NO");
-  assert.equal(m.status, "TEAM_PLACEMENT");
+  assert.equal(m.status, "STEAL_WINDOW");
 });
 
 test("TEAM_PLACEMENT: el host solo puede saltar el turno si el equipo activo está desconectado", () => {
@@ -253,4 +254,80 @@ test("TEAM_PLACEMENT: el host solo puede saltar el turno si el equipo activo est
   m = must(m, { type: "NEXT_TURN" }, new Date(3_000));
   assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
   assert.equal(m.currentTurn?.activeTeamIndex, 1);
+});
+
+/** Turno de A que falla: el host marca NO. */
+const stealWindow = () => {
+  let m = started([track("next", 2001)], track("song", 1995));
+  m = must(m, { type: "EMBED_CLOSED" });
+  return must(m, { type: "GRADE_TURN", grade: "NO" });
+};
+
+test("NO del host: sin colocación, sin carta, 0 puntos y se abre el robo", () => {
+  const m = stealWindow();
+  assert.equal(m.status, "STEAL_WINDOW");
+  assert.equal(m.currentTurn?.timelineCorrect, false);
+  assert.equal(m.currentTurn?.stealerTeamId, null);
+  assert.equal(m.currentTurn?.stealApproved, null);
+  assert.equal(m.teams[0]!.timeline.length, 1);
+  assert.equal(m.teams[0]!.score, 0);
+});
+
+test("colocación incorrecta con Sí → STEAL_WINDOW sin carta ni puntos", () => {
+  let m = started([], track("song", 2010));
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  assert.equal(m.status, "STEAL_WINDOW");
+  assert.equal(m.teams[0]!.timeline.length, 1);
+  assert.equal(m.teams[0]!.score, 0);
+});
+
+test("robo aprobado suma y rechazado resta al ladrón; la línea no cambia", () => {
+  for (const [approved, pts] of [[true, 50], [false, -25]] as const) {
+    let m = stealWindow();
+    m = must(m, { type: "STEAL", teamId: "B" });
+    assert.equal(m.status, "HOST_STEAL_GRADING");
+    assert.equal(m.currentTurn?.stealerTeamId, "B");
+    m = must(m, { type: "GRADE_STEAL", approved });
+    assert.equal(m.status, "TURN_SUMMARY");
+    assert.equal(m.currentTurn?.stealApproved, approved);
+    assert.equal(m.teams[1]!.score, pts);
+    assert.equal(m.teams[0]!.score, 0);
+    assert.deepEqual(m.teams.map((t) => t.timeline.length), [1, 1]);
+  }
+});
+
+test("el equipo activo no puede robar y el segundo ladrón falla", () => {
+  let m = stealWindow();
+  const own = apply(m, { type: "STEAL", teamId: "A" }, new Date());
+  assert.equal(own.ok || own.code, "CANNOT_STEAL");
+  m = must(m, { type: "STEAL", teamId: "B" });
+  const second = apply(m, { type: "STEAL", teamId: "B" }, new Date());
+  assert.equal(second.ok || second.code, "INVALID_STATE");
+  const early = apply(started([], track("s", 1990)), { type: "STEAL", teamId: "B" }, new Date());
+  assert.equal(early.ok || early.code, "INVALID_STATE");
+  const grade = apply(stealWindow(), { type: "GRADE_STEAL", approved: true }, new Date());
+  assert.equal(grade.ok || grade.code, "INVALID_STATE");
+});
+
+test("NEXT_TURN desde STEAL_WINDOW (nadie roba) avanza; en HOST_STEAL_GRADING no", () => {
+  const m = stealWindow();
+  const next = must(m, { type: "NEXT_TURN" });
+  assert.equal(next.status, "TURN_AUDIO_PLAYBACK");
+  assert.equal(next.currentTurn?.activeTeamIndex, 1);
+  assert.equal(next.currentTurn?.stealerTeamId, null);
+  const grading = must(m, { type: "STEAL", teamId: "B" });
+  const r = apply(grading, { type: "NEXT_TURN" }, new Date());
+  assert.equal(r.ok || r.code, "INVALID_STATE");
+});
+
+test("pointsStealWin/pointsStealFail: defaults y rangos", async () => {
+  const { settingsSchema } = await import("../src/modules/game/contract.js");
+  const s = settingsSchema.parse({});
+  assert.equal(s.pointsStealWin, 50);
+  assert.equal(s.pointsStealFail, -25);
+  assert.ok(!("pointsTimelineOnly" in s));
+  assert.equal(settingsSchema.safeParse({ pointsStealWin: -1 }).success, false);
+  assert.equal(settingsSchema.safeParse({ pointsStealFail: 1 }).success, false);
 });

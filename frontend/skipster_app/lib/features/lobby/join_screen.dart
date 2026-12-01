@@ -5,7 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../../core/session_store.dart';
 import '../../shared/snack.dart';
+import '../../core/brand.dart';
+import '../../shared/widgets/fx_ambient.dart';
+import '../../shared/widgets/neon_button.dart';
+import '../../shared/widgets/neon_plate.dart';
 import '../../shared/widgets/responsive_body.dart';
+import '../../shared/widgets/vinyl_disc.dart';
 import '../../shared/widgets/skipster_app_bar.dart';
 import '../../shared/widgets/splash_screen.dart';
 
@@ -56,45 +61,77 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: skipsterAppBar('Sala ${widget.roomCode}'),
-      body: SafeArea(
-        child: ResponsiveBody(
-          children: [
-            const SizedBox(height: 16),
-            switch (room) {
-              AsyncData(:final value) when !value.joinable => _Message(
-                text: 'La partida ya comenzó y no admite más equipos.',
-                onHome: () => context.go('/'),
-              ),
-              AsyncData() => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Nombre de tu equipo',
-                    style: theme.textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _name,
-                    maxLength: 40,
-                    autofocus: true,
-                    textInputAction: TextInputAction.go,
-                    decoration: const InputDecoration(labelText: 'Equipo'),
-                    onSubmitted: (_) => _busy ? null : _join(),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed: _busy ? null : _join,
-                    child: const Text('Unirme'),
-                  ),
-                ],
-              ),
-              AsyncError(:final error) => _Message(
-                text: error.toString(),
-                onHome: () => context.go('/'),
-              ),
-              _ => const SplashScreen(message: 'Buscando la sala…'),
-            },
-          ],
+      body: FxAmbient(
+        child: SafeArea(
+          child: ResponsiveBody(
+            children: [
+              const SizedBox(height: 16),
+              switch (room) {
+                AsyncData(:final value) when !value.joinable => _Message(
+                  text: 'La partida ya comenzó y no admite más equipos.',
+                  onHome: () => context.go('/'),
+                ),
+                AsyncData() => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const FxEnter(
+                      child: Center(
+                        child: VinylDisc(
+                          size: 96,
+                          spinning: true,
+                          labelColor: Brand.neonYellow,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FxEnter(
+                      index: 1,
+                      child: Text(
+                        'Nombre de tu equipo',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineSmall,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FxEnter(
+                      index: 2,
+                      dx: -0.1,
+                      child: TextField(
+                        controller: _name,
+                        maxLength: 40,
+                        autofocus: true,
+                        textAlign: TextAlign.center,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.go,
+                        style: theme.textTheme.titleLarge,
+                        decoration: const InputDecoration(
+                          labelText: 'Equipo',
+                          prefixIcon: Icon(Icons.groups_outlined),
+                        ),
+                        onSubmitted: (_) => _busy ? null : _join(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    FxEnter(
+                      index: 3,
+                      dx: 0.1,
+                      child: NeonButton(
+                        label: 'Unirme',
+                        color: Brand.punkMagenta,
+                        busy: _busy,
+                        onPressed: _busy ? null : _join,
+                      ),
+                    ),
+                  ],
+                ),
+                AsyncError(:final error) => _Message(
+                  text: error.toString(),
+                  onHome: () => context.go('/'),
+                ),
+                _ => const SplashScreen(message: 'Buscando la sala…'),
+              },
+            ],
+          ),
         ),
       ),
     );

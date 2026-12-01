@@ -4,7 +4,7 @@
  */
 import type { Card, Match, Status, Team } from "./contract.js";
 
-/** Estados en los que los equipos pueden ver la canción del turno. */
+/** Estados en los que los equipos pueden ver la canción del turno (no en el robo: deben adivinarla). */
 const REVEALED: Status[] = ["TURN_SUMMARY", "GAME_OVER"];
 /** Durante el bono el equipo adivina el álbum: se ocultan álbum, portada e id (abriría el track en Spotify). */
 const BONUS: Status[] = ["BONUS_DECISION", "HOST_BONUS_GRADING"];
@@ -43,6 +43,8 @@ function turnBase(m: Match) {
     timelineCorrect: t.timelineCorrect,
     bonusAttempted: t.bonusAttempted,
     bonusApproved: t.bonusApproved,
+    stealerTeamId: t.stealerTeamId,
+    stealApproved: t.stealApproved,
   };
 }
 

@@ -24,6 +24,8 @@ export type Action =
   | { type: "GRADE_TURN"; grade: Grade }
   | { type: "BONUS_DECISION"; teamId: string; attempt: boolean }
   | { type: "GRADE_BONUS"; approved: boolean }
+  | { type: "STEAL"; teamId: string }
+  | { type: "GRADE_STEAL"; approved: boolean }
   | { type: "NEXT_TURN" };
 
 export type Result = { ok: true; match: Match } | { ok: false; code: string; message: string };
@@ -79,6 +81,8 @@ function startTurn(m: Match, teamIndex: number, turnNumber: number) {
     timelineCorrect: null,
     bonusAttempted: false,
     bonusApproved: null,
+    stealerTeamId: null,
+    stealApproved: null,
   };
 }
 
@@ -196,7 +200,9 @@ export function apply(match: Match, action: Action, now: Date): Result {
       // Una calificación que llega tras vencer el tiempo (antes de que corra TIMER_EXPIRED) cuenta como NO.
       turn.hostGrade = now.getTime() >= turn.timerEndsAt.getTime() ? "NO" : action.grade;
       turn.timerEndsAt = null;
-      m.status = "TEAM_PLACEMENT";
+      // NO: sin colocación ni carta ni puntos; se abre el robo.
+      if (turn.hostGrade === "NO") turn.timelineCorrect = false;
+      m.status = turn.hostGrade === "NO" ? "STEAL_WINDOW" : "TEAM_PLACEMENT";
       return { ok: true, match: m };
 
     case "TIMER_EXPIRED":
@@ -204,8 +210,9 @@ export function apply(match: Match, action: Action, now: Date): Result {
       // setTimeout puede adelantarse ~1 ms; una expiración vieja/prematura se ignora.
       if (now.getTime() + 100 < turn.timerEndsAt.getTime()) return fail("TIMER_NOT_EXPIRED", "El tiempo aún no termina");
       turn.hostGrade = "NO";
+      turn.timelineCorrect = false;
       turn.timerEndsAt = null;
-      m.status = "TEAM_PLACEMENT";
+      m.status = "STEAL_WINDOW";
       return { ok: true, match: m };
 
     case "SELECT_SLOT": {
@@ -217,11 +224,11 @@ export function apply(match: Match, action: Action, now: Date): Result {
       turn.selectedSlotIndex = action.slotIndex;
       turn.timelineCorrect = correct;
       if (!correct) {
-        m.status = "TURN_SUMMARY";
+        m.status = "STEAL_WINDOW";
         return { ok: true, match: m };
       }
       activeTeam.timeline.splice(action.slotIndex, 0, toCard(turn.track));
-      activeTeam.score += { YES: s.pointsExact, PARTIAL: s.pointsPartial, NO: s.pointsTimelineOnly }[turn.hostGrade];
+      activeTeam.score += (turn.hostGrade === "YES" ? s.pointsExact : s.pointsPartial);
       const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
       m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
       return { ok: true, match: m };
@@ -242,10 +249,33 @@ export function apply(match: Match, action: Action, now: Date): Result {
       m.status = "TURN_SUMMARY";
       return { ok: true, match: m };
 
+    case "STEAL": {
+      if (!expect("STEAL_WINDOW") || !turn) return wrongState();
+      if (!team(action.teamId)) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
+      if (activeTeam?.teamId === action.teamId) return fail("CANNOT_STEAL", "No puedes robar tu propio turno");
+      // El primero gana: la cola de la sala serializa y un segundo intento ya ve HOST_STEAL_GRADING (INVALID_STATE).
+      turn.stealerTeamId = action.teamId;
+      m.status = "HOST_STEAL_GRADING";
+      return { ok: true, match: m };
+    }
+
+    case "GRADE_STEAL": {
+      if (!expect("HOST_STEAL_GRADING") || !turn) return wrongState();
+      const thief = team(turn.stealerTeamId ?? "");
+      if (!thief) return wrongState();
+      // Solo puntos: la carta no pasa a la línea del ladrón.
+      thief.score += action.approved ? m.settings.pointsStealWin : m.settings.pointsStealFail;
+      turn.stealApproved = action.approved;
+      m.status = "TURN_SUMMARY";
+      return { ok: true, match: m };
+    }
+
     case "NEXT_TURN": {
+      // STEAL_WINDOW: el host decide que nadie roba.
       // ponytail: salida de emergencia si el equipo activo se fue en plena colocación; sin timer propio.
+      // Va directo al siguiente turno (sin abrir robo): más simple y no deja la sala esperando al host dos veces.
       const stuck = expect("TEAM_PLACEMENT") && activeTeam?.socketId === null;
-      if (!(expect("TURN_SUMMARY") || stuck) || !turn) return wrongState();
+      if (!(expect("TURN_SUMMARY", "STEAL_WINDOW") || stuck) || !turn) return wrongState();
       if (stuck) turn.timelineCorrect = false;
       const winner = m.teams.find((t) => t.timeline.length >= m.settings.targetTimelineLength);
       if (winner) {

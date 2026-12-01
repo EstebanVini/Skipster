@@ -12,8 +12,11 @@ import '../../core/session_store.dart';
 import '../home/settings_editor.dart' show StepperRow;
 import '../../models/models.dart';
 import '../../shared/snack.dart';
+import '../../shared/widgets/neon_button.dart';
+import '../../shared/widgets/neon_plate.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/room_scaffold.dart';
+import '../../shared/widgets/vinyl_disc.dart';
 import '../host/host_game_screen.dart';
 import '../../shared/widgets/motion.dart';
 
@@ -65,21 +68,26 @@ class _HostLobbyBody extends ConsumerWidget {
 
     return ResponsiveBody(
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        NeonPlate(caption: 'Código de sala', value: state.roomCode),
+        const SizedBox(height: 12),
+        FxEnter(
+          index: 1,
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Brand.surface,
+              borderRadius: BorderRadius.circular(Brand.radiusM),
+              border: Border.all(color: Brand.border),
+            ),
             child: Column(
               children: [
-                Text('Código de sala', style: theme.textTheme.labelLarge),
-                Text(
-                  state.roomCode,
-                  style: theme.textTheme.displaySmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 2,
+                SelectableText(
+                  invite,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: Brand.textSecondary,
                   ),
                 ),
-                const SizedBox(height: 8),
-                SelectableText(invite, textAlign: TextAlign.center),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.copy),
@@ -96,16 +104,29 @@ class _HostLobbyBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 16),
-        Text(
-          'Equipos (${state.teams.length})',
-          style: theme.textTheme.titleMedium,
+        Row(
+          children: [
+            const Icon(Icons.groups, color: Brand.punkMagenta),
+            const SizedBox(width: 8),
+            Text(
+              'Equipos (${state.teams.length})',
+              style: theme.textTheme.titleMedium,
+            ),
+          ],
         ),
+        const SizedBox(height: 8),
         if (state.teams.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
-            child: Text(
-              'Esperando equipos… comparte el link de invitación.',
-              textAlign: TextAlign.center,
+            child: Column(
+              children: [
+                VinylDisc(size: 56, spinning: true),
+                SizedBox(height: 12),
+                Text(
+                  'Esperando equipos… comparte el link de invitación.',
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
           ),
         for (final (i, team) in state.teams.indexed)
@@ -157,9 +178,12 @@ class _HostLobbyBody extends ConsumerWidget {
         ),
         _SettingsChips(settings: state.settings),
         const SizedBox(height: 24),
-        _StartButton(
-          enabled: canStart,
-          onStart: () => service.send('game:start'),
+        NeonButton(
+          label: 'Iniciar partida',
+          icon: Icons.play_arrow,
+          color: Brand.neonYellow,
+          pulse: canStart,
+          onPressed: canStart ? () => service.send('game:start') : null,
         ),
         if (!canStart)
           const Padding(
@@ -219,34 +243,53 @@ class _TeamTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: ListTile(
-        leading: Icon(
-          Icons.circle,
-          size: 12,
-          color: team.connected ? Brand.electricCyan : scheme.outline,
+    final theme = Theme.of(context);
+    final color = team.connected ? Brand.electricCyan : Brand.textDisabled;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      decoration: BoxDecoration(
+        color: Brand.surface,
+        borderRadius: BorderRadius.circular(Brand.radiusM),
+        border: Border.all(
+          color: team.isReady ? Brand.neonYellow : Brand.border,
+          width: team.isReady ? Brand.neonBorderWidth : Brand.borderWidth,
         ),
-        title: Text(team.name),
-        subtitle: Text(
-          '${team.players.length} jugadores · '
-          '${team.players.fold<int>(0, (n, p) => n + p.playlistIds.length)} playlists'
-          '${team.connected ? '' : ' · desconectado'}',
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Chip(
-              label: Text(team.isReady ? 'Listo' : 'Pendiente'),
-              backgroundColor: team.isReady ? scheme.primaryContainer : null,
+      ),
+      child: Row(
+        children: [
+          NeonAvatar(name: team.name, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  team.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
+                Text(
+                  '${team.players.length} jugadores · '
+                  '${team.players.fold<int>(0, (n, p) => n + p.playlistIds.length)} playlists'
+                  '${team.connected ? '' : ' · desconectado'}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Brand.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                NeonReadyBadge(ready: team.isReady),
+              ],
             ),
-            IconButton(
-              tooltip: 'Sacar equipo',
-              icon: const Icon(Icons.person_remove_outlined),
-              onPressed: onKick,
-            ),
-          ],
-        ),
+          ),
+          IconButton(
+            tooltip: 'Sacar equipo',
+            icon: const Icon(Icons.person_remove_outlined),
+            onPressed: onKick,
+          ),
+        ],
       ),
     );
   }
@@ -265,49 +308,24 @@ class _SettingsChips extends StatelessWidget {
       '${s.initialCards} cartas iniciales',
       'Sí +${s.pointsExact}',
       'Parcial +${s.pointsPartial}',
-      'Solo línea +${s.pointsTimelineOnly}',
       'Skip ${s.pointsSkipPenalty}',
       'Bono +${s.pointsBonusWin} / ${s.pointsBonusFail}',
+      'Robo +${s.pointsStealWin} / ${s.pointsStealFail}',
       if (s.bonusOnPartial) 'Bono también con Parcial',
     ];
     return Wrap(
       spacing: 8,
-      runSpacing: 4,
-      children: [for (final i in items) Chip(label: Text(i))],
-    );
-  }
-}
-
-class _StartButton extends StatefulWidget {
-  const _StartButton({required this.enabled, required this.onStart});
-
-  final bool enabled;
-  final Future<void> Function() onStart;
-
-  @override
-  State<_StartButton> createState() => _StartButtonState();
-}
-
-class _StartButtonState extends State<_StartButton> {
-  var _busy = false;
-
-  Future<void> _start() async {
-    setState(() => _busy = true);
-    await guarded(context, widget.onStart);
-    if (mounted) setState(() => _busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButton.icon(
-      onPressed: widget.enabled && !_busy ? _start : null,
-      icon: _busy
-          ? const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.play_arrow),
-      label: const Text('Iniciar partida'),
+      runSpacing: 8,
+      children: [
+        for (final (n, i) in items.indexed)
+          FxEnter(
+            index: n,
+            child: NeonTag(
+              i,
+              color: n.isEven ? Brand.electricCyan : Brand.punkMagenta,
+            ),
+          ),
+      ],
     );
   }
 }

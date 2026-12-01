@@ -13,6 +13,8 @@ final class TurnState {
     required this.timelineCorrect,
     required this.bonusAttempted,
     required this.bonusApproved,
+    required this.stealerTeamId,
+    required this.stealApproved,
     required this.track,
   });
 
@@ -25,6 +27,8 @@ final class TurnState {
   final bool? timelineCorrect;
   final bool bonusAttempted;
   final bool? bonusApproved;
+  final String? stealerTeamId;
+  final bool? stealApproved;
   final TrackInfo? track;
 
   /// `null` si no hay turno (LOBBY).
@@ -42,6 +46,8 @@ final class TurnState {
       'timelineCorrect': bool? timelineCorrect,
       'bonusAttempted': bool bonusAttempted,
       'bonusApproved': bool? bonusApproved,
+      'stealerTeamId': String? stealerTeamId,
+      'stealApproved': bool? stealApproved,
       'track': Object? track,
     } =>
       TurnState(
@@ -54,6 +60,8 @@ final class TurnState {
         timelineCorrect: timelineCorrect,
         bonusAttempted: bonusAttempted,
         bonusApproved: bonusApproved,
+        stealerTeamId: stealerTeamId,
+        stealApproved: stealApproved,
         track: track == null ? null : TrackInfo.fromJson(track),
       ),
     _ => throw FormatException('Invalid turn', json),

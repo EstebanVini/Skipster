@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../models/models.dart';
 
 /// Ajustes de sala al crearla (el tiempo por turno también se edita en el lobby del host).
@@ -71,14 +72,6 @@ class SettingsEditor extends StatelessWidget {
           onChanged: (v) => onChanged(s.copyWith(pointsPartial: v)),
         ),
         StepperRow(
-          label: 'Puntos: solo línea del tiempo',
-          value: s.pointsTimelineOnly,
-          min: 0,
-          max: 1000,
-          step: 5,
-          onChanged: (v) => onChanged(s.copyWith(pointsTimelineOnly: v)),
-        ),
-        StepperRow(
           label: 'Penalización por Skip',
           value: s.pointsSkipPenalty,
           min: -1000,
@@ -127,26 +120,44 @@ class StepperRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Row(
       children: [
         Expanded(child: Text(label)),
         IconButton(
           tooltip: 'Menos',
+          color: Brand.punkMagenta,
           onPressed: value > min
               ? () => onChanged(math.max(value - step, min))
               : null,
           icon: const Icon(Icons.remove_circle_outline),
         ),
-        SizedBox(
-          width: 44,
-          child: Text(
-            '$value',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
+        Container(
+          width: 52,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(
+            color: Brand.canvas,
+            borderRadius: BorderRadius.circular(Brand.radiusS),
+            border: Border.all(color: Brand.border),
+          ),
+          // El número "salta" al cambiar.
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            transitionBuilder: (child, anim) =>
+                ScaleTransition(scale: anim, child: child),
+            child: Text(
+              '$value',
+              key: ValueKey(value),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: Brand.neonYellow,
+              ),
+            ),
           ),
         ),
         IconButton(
           tooltip: 'Más',
+          color: Brand.electricCyan,
           onPressed: value < max
               ? () => onChanged(math.min(value + step, max))
               : null,
