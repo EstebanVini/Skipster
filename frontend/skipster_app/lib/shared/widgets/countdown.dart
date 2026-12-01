@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
+import 'motion.dart';
+
 int _systemNowMs() => DateTime.now().millisecondsSinceEpoch;
 
 /// Cuenta regresiva local hacia [endsAt] (epoch ms del servidor). Corrige el desfase
@@ -57,10 +60,23 @@ class _CountdownState extends State<Countdown> {
   Widget build(BuildContext context) {
     final ms = widget.endsAt - (widget.nowMs() + _skew);
     final seconds = ms <= 0 ? 0 : (ms / 1000).ceil();
-    return Text(
+    final text = Text(
       '${seconds}s',
-      style: widget.style,
+      style: (seconds > 0 && seconds <= 5)
+          ? widget.style?.copyWith(color: Brand.error)
+          : widget.style,
       key: const Key('countdown'),
+    );
+    // Últimos 10s: late (pop elástico) en cada cambio de segundo.
+    if (seconds == 0 || seconds > 10 || reduceMotion(context)) return text;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(seconds),
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 600),
+      curve: Curves.elasticOut,
+      child: text,
+      builder: (_, t, child) =>
+          Transform.scale(scale: 1.35 - 0.35 * t, child: child),
     );
   }
 }

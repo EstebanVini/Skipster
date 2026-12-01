@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/providers.dart';
 import '../../core/session_store.dart';
@@ -13,6 +14,7 @@ import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/room_scaffold.dart';
 import '../host/host_game_screen.dart';
+import '../../shared/widgets/motion.dart';
 
 /// `/host/:roomCode`: lobby del Host; fuera de LOBBY delega en la consola (Fase 4).
 class HostLobbyScreen extends StatelessWidget {
@@ -33,7 +35,11 @@ class HostLobbyScreen extends StatelessWidget {
                 state: state,
                 send: ref.read(socketServiceProvider(key)).send,
                 onExit: () {
-                  unawaited(ref.read(sessionStoreProvider).clear(SessionRole.host, roomCode));
+                  unawaited(
+                    ref
+                        .read(sessionStoreProvider)
+                        .clear(SessionRole.host, roomCode),
+                  );
                   context.go('/');
                 },
               ),
@@ -101,36 +107,41 @@ class _HostLobbyBody extends ConsumerWidget {
               textAlign: TextAlign.center,
             ),
           ),
-        for (final team in state.teams)
-          _TeamTile(
-            team: team,
-            onKick: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text('Sacar a ${team.name}?'),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('Cancelar'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(96, 44),
+        for (final (i, team) in state.teams.indexed)
+          PopIn(
+            key: ValueKey('pop-${team.teamId}'),
+            delay: PopIn.stagger(i),
+            child: _TeamTile(
+              team: team,
+              onKick: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text('Sacar a ${team.name}?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancelar'),
                       ),
-                      child: const Text('Sacar'),
-                    ),
-                  ],
-                ),
-              );
-              if (ok == true && context.mounted) {
-                await guarded(
-                  context,
-                  () => service.send('host:kick_team', {'teamId': team.teamId}),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(96, 44),
+                        ),
+                        child: const Text('Sacar'),
+                      ),
+                    ],
+                  ),
                 );
-              }
-            },
+                if (ok == true && context.mounted) {
+                  await guarded(
+                    context,
+                    () =>
+                        service.send('host:kick_team', {'teamId': team.teamId}),
+                  );
+                }
+              },
+            ),
           ),
         const SizedBox(height: 16),
         Text('Ajustes', style: theme.textTheme.titleMedium),
@@ -168,7 +179,7 @@ class _TeamTile extends StatelessWidget {
         leading: Icon(
           Icons.circle,
           size: 12,
-          color: team.connected ? Colors.greenAccent : scheme.outline,
+          color: team.connected ? Brand.electricCyan : scheme.outline,
         ),
         title: Text(team.name),
         subtitle: Text(

@@ -38,7 +38,11 @@ void main() {
 
     test('turno con canción completa y timer en ms', () {
       final s = HostState.fromJson(
-        base('host', status: 'TURN_GUESSING_TIMER', currentTurn: turn(track: track())),
+        base(
+          'host',
+          status: 'TURN_GUESSING_TIMER',
+          currentTurn: turn(track: track()),
+        ),
       );
       expect(s.currentTurn?.track?.sourcePlaylistOwner, 'Ana');
       expect(s.currentTurn?.timerEndsAt, 1700000030000);
@@ -53,7 +57,11 @@ void main() {
     test('rechaza si falta un campo o tiene tipo incorrecto', () {
       for (final key in base('host').keys) {
         final json = base('host')..remove(key);
-        expect(() => HostState.fromJson(json), throwsFormatException, reason: key);
+        expect(
+          () => HostState.fromJson(json),
+          throwsFormatException,
+          reason: key,
+        );
       }
       final bad = base('host')..['deckRemaining'] = '40';
       expect(() => HostState.fromJson(bad), throwsFormatException);
@@ -61,7 +69,8 @@ void main() {
 
     test('rechaza ajustes, equipos o cartas incompletos', () {
       expect(
-        () => HostState.fromJson(base('host')..['settings'] = {'pointsExact': 1}),
+        () =>
+            HostState.fromJson(base('host')..['settings'] = {'pointsExact': 1}),
         throwsFormatException,
       );
       final noName = team()..remove('name');
@@ -90,8 +99,12 @@ void main() {
   });
 
   group('TeamState', () {
-    Map<String, Object?> teamJson({String status = 'LOBBY', Object? currentTurn}) =>
-        base('team', status: status, currentTurn: currentTurn)..['myTeamId'] = 't2';
+    Map<String, Object?> teamJson({
+      String status = 'LOBBY',
+      Object? currentTurn,
+    }) =>
+        base('team', status: status, currentTurn: currentTurn)
+          ..['myTeamId'] = 't2';
 
     test('parsea y resuelve mi equipo', () {
       final s = TeamState.fromJson(teamJson());
@@ -105,26 +118,32 @@ void main() {
       );
       expect(playing.currentTurn?.track, isNull);
       final summary = TeamState.fromJson(
-        teamJson(status: 'TURN_SUMMARY', currentTurn: turn(track: track())),
+        teamJson(
+          status: 'TURN_SUMMARY',
+          currentTurn: turn(track: track()),
+        ),
       );
       expect(summary.currentTurn?.track?.title, 'Song');
     });
 
     test('carta con datos ocultados durante el bono (spotifyId vacío)', () {
-      final hidden = {...card(), 'spotifyId': '', 'album': null, 'coverUrl': null};
+      final hidden = {
+        ...card(),
+        'spotifyId': '',
+        'album': null,
+        'coverUrl': null,
+      };
       final t = team()..['timeline'] = [hidden];
       final s = TeamState.fromJson(
-        teamJson(status: 'BONUS_DECISION', currentTurn: turn())..['teams'] = [t],
+        teamJson(status: 'BONUS_DECISION', currentTurn: turn())
+          ..['teams'] = [t],
       );
       expect(s.teams.single.timeline.single.album, isNull);
     });
 
     test('rechaza payload de host o sin myTeamId', () {
       expect(() => TeamState.fromJson(base('host')), throwsFormatException);
-      expect(
-        () => TeamState.fromJson(base('team')),
-        throwsFormatException,
-      );
+      expect(() => TeamState.fromJson(base('team')), throwsFormatException);
     });
 
     test('me es null si el equipo ya no existe', () {
@@ -143,7 +162,10 @@ void main() {
         'playableTracks': 8,
       });
       expect(p.playableTracks, 8);
-      expect(() => PlaylistSummary.fromJson({'id': 'x1'}), throwsFormatException);
+      expect(
+        () => PlaylistSummary.fromJson({'id': 'x1'}),
+        throwsFormatException,
+      );
     });
 
     test('CreatedRoom ignora inviteUrl y exige token', () {
@@ -153,7 +175,10 @@ void main() {
         'inviteUrl': 'http://x',
       });
       expect(r.roomCode, 'SKP-0001');
-      expect(() => CreatedRoom.fromJson({'roomCode': 'SKP-0001'}), throwsFormatException);
+      expect(
+        () => CreatedRoom.fromJson({'roomCode': 'SKP-0001'}),
+        throwsFormatException,
+      );
     });
   });
 }

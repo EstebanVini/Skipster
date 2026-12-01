@@ -22,7 +22,9 @@ final class PlayerInfo {
         name: name,
         playlistIds: [
           for (final id in playlistIds)
-            id is String ? id : throw FormatException('Invalid playlist id', id),
+            id is String
+                ? id
+                : throw FormatException('Invalid playlist id', id),
         ],
       ),
     _ => throw FormatException('Invalid player', json),

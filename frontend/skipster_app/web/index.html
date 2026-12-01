@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Skipster: trivia musical rock, punk y skate. Ordena canciones en tu línea del tiempo.">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -35,16 +35,46 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="skipster_app">
+  <meta name="apple-mobile-web-app-title" content="Skipster">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>skipster_app</title>
+  <title>Skipster</title>
+  <meta name="theme-color" content="#0E0E10">
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; height: 100%; background: #0E0E10; }
+    #skipster-loader {
+      position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 28px; background: #0E0E10;
+      transition: opacity .3s ease-out;
+    }
+    #skipster-loader.done { opacity: 0; pointer-events: none; }
+    #skipster-loader img { width: min(70vw, 320px); height: auto; }
+    /* Vinilo girando: surcos con gradiente cónico + etiqueta magenta. */
+    #skipster-loader .vinyl {
+      width: 64px; height: 64px; border-radius: 50%; border: 2px solid #2C2C32;
+      background: radial-gradient(circle, #FF007F 0 16%, #0E0E10 17% 20%, transparent 21%),
+                  repeating-radial-gradient(circle, #1A1A1E 0 2px, #121214 3px 5px);
+      position: relative; animation: skipster-spin 1.6s linear infinite;
+    }
+    #skipster-loader .vinyl::after {
+      content: ""; position: absolute; top: 6px; left: 50%; width: 3px; height: 12px;
+      margin-left: -1.5px; background: #FFEA00; border-radius: 2px;
+    }
+    @keyframes skipster-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #skipster-loader .vinyl { animation: none; } }
+  </style>
 </head>
 <body>
+  <!-- Pantalla de carga: se retira al pintar el primer frame de Flutter. -->
+  <div id="skipster-loader" role="status" aria-label="Cargando Skipster">
+    <img src="icons/splash-logo.png" alt="Skipster">
+    <div class="vinyl"></div>
+  </div>
+  <script src="loader.js"></script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

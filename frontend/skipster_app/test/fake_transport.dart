@@ -28,7 +28,8 @@ class FakeTransport implements SocketTransport {
   void onDisconnect(void Function() cb) => _onDisconnect = cb;
 
   @override
-  void on(String event, void Function(Object? data) cb) => _handlers[event] = cb;
+  void on(String event, void Function(Object? data) cb) =>
+      _handlers[event] = cb;
 
   @override
   Future<Object?> emitWithAck(String event, Object? data) async {
@@ -63,5 +64,6 @@ class FakeTransport implements SocketTransport {
     _connected = false;
     _onDisconnect?.call();
   }
+
   void serverEmit(String event, Object? data) => _handlers[event]?.call(data);
 }

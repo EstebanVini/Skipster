@@ -29,46 +29,62 @@ SocketService _service(FakeTransport t, SessionStore store, SessionRole role) =>
     );
 
 void main() {
-  test('tras reconectar re-emite room:join_team con el token guardado', () async {
-    final store = await _store(
-      session: const Session(
-        role: SessionRole.team,
-        roomCode: _code,
-        token: _token,
-        teamId: 't1',
-      ),
-    );
-    final t = FakeTransport();
-    final service = _service(t, store, SessionRole.team)..connect();
+  test(
+    'tras reconectar re-emite room:join_team con el token guardado',
+    () async {
+      final store = await _store(
+        session: const Session(
+          role: SessionRole.team,
+          roomCode: _code,
+          token: _token,
+          teamId: 't1',
+        ),
+      );
+      final t = FakeTransport();
+      final service = _service(t, store, SessionRole.team)..connect();
 
-    t.serverConnect();
-    await pumpEventQueue();
-    expect(t.emitted, hasLength(1));
-    expect(t.emitted.single.event, 'room:join_team');
-    expect(t.emitted.single.data, {'roomCode': _code, 'reconnectToken': _token});
+      t.serverConnect();
+      await pumpEventQueue();
+      expect(t.emitted, hasLength(1));
+      expect(t.emitted.single.event, 'room:join_team');
+      expect(t.emitted.single.data, {
+        'roomCode': _code,
+        'reconnectToken': _token,
+      });
 
-    // Corte de red y reconexión automática de socket.io.
-    t.serverDisconnect();
-    await expectLater(
-      service.send('lobby:toggle_ready', {'isReady': true}),
-      throwsA(isA<AppException>()),
-      reason: 'sin join aceptado no se emiten acciones',
-    );
-    t.serverConnect();
-    await pumpEventQueue();
+      // Corte de red y reconexión automática de socket.io.
+      t.serverDisconnect();
+      await expectLater(
+        service.send('lobby:toggle_ready', {'isReady': true}),
+        throwsA(isA<AppException>()),
+        reason: 'sin join aceptado no se emiten acciones',
+      );
+      t.serverConnect();
+      await pumpEventQueue();
 
-    expect(t.emitted.map((e) => e.event), ['room:join_team', 'room:join_team']);
-    expect(t.emitted.last.data, {'roomCode': _code, 'reconnectToken': _token});
+      expect(t.emitted.map((e) => e.event), [
+        'room:join_team',
+        'room:join_team',
+      ]);
+      expect(t.emitted.last.data, {
+        'roomCode': _code,
+        'reconnectToken': _token,
+      });
 
-    await service.send('lobby:toggle_ready', {'isReady': true});
-    expect(t.emitted.last.event, 'lobby:toggle_ready');
-    expect(t.emitted.last.data, {'roomCode': _code, 'isReady': true});
-    service.dispose();
-  });
+      await service.send('lobby:toggle_ready', {'isReady': true});
+      expect(t.emitted.last.event, 'lobby:toggle_ready');
+      expect(t.emitted.last.data, {'roomCode': _code, 'isReady': true});
+      service.dispose();
+    },
+  );
 
   test('el host re-emite room:join_host con hostToken', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.host, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.host,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = FakeTransport();
     final service = _service(t, store, SessionRole.host)..connect();
@@ -84,7 +100,11 @@ void main() {
 
   test('INVALID_TOKEN borra la sesión y avisa que termina', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = FakeTransport()
       ..acks['room:join_team'] = {
@@ -104,7 +124,11 @@ void main() {
 
   test('un fallo transitorio de join se reintenta', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = FakeTransport()
       ..acks['room:join_team'] = {
@@ -122,36 +146,53 @@ void main() {
     service.dispose();
   });
 
-  test('KICKED borra la sesión; SESSION_REPLACED la conserva y no re-une', () async {
-    final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
-    );
-    final t = FakeTransport();
-    final service = _service(t, store, SessionRole.team)..connect();
-    t.serverConnect();
-    await pumpEventQueue();
+  test(
+    'KICKED borra la sesión; SESSION_REPLACED la conserva y no re-une',
+    () async {
+      final store = await _store(
+        session: const Session(
+          role: SessionRole.team,
+          roomCode: _code,
+          token: _token,
+        ),
+      );
+      final t = FakeTransport();
+      final service = _service(t, store, SessionRole.team)..connect();
+      t.serverConnect();
+      await pumpEventQueue();
 
-    t.serverEmit('room:error', {'code': 'SESSION_REPLACED', 'message': 'otra pestaña'});
-    await pumpEventQueue();
-    expect(store.read(SessionRole.team, _code), isNotNull);
-    t.serverConnect(); // aunque el transporte reconecte, no se re-une
-    await pumpEventQueue();
-    expect(t.emitted.where((e) => e.event == 'room:join_team'), hasLength(1));
+      t.serverEmit('room:error', {
+        'code': 'SESSION_REPLACED',
+        'message': 'otra pestaña',
+      });
+      await pumpEventQueue();
+      expect(store.read(SessionRole.team, _code), isNotNull);
+      t.serverConnect(); // aunque el transporte reconecte, no se re-une
+      await pumpEventQueue();
+      expect(t.emitted.where((e) => e.event == 'room:join_team'), hasLength(1));
 
-    t.serverEmit('room:error', {'code': 'KICKED', 'message': 'fuera'});
-    await pumpEventQueue();
-    expect(store.read(SessionRole.team, _code), isNull);
-    service.dispose();
-  });
+      t.serverEmit('room:error', {'code': 'KICKED', 'message': 'fuera'});
+      await pumpEventQueue();
+      expect(store.read(SessionRole.team, _code), isNull);
+      service.dispose();
+    },
+  );
 
   test('joinNewTeam guarda la sesión con teamId y token', () async {
     final store = await _store();
     final t = FakeTransport()
-      ..acks['room:join_team'] = {'ok': true, 'teamId': 't9', 'reconnectToken': _token};
+      ..acks['room:join_team'] = {
+        'ok': true,
+        'teamId': 't9',
+        'reconnectToken': _token,
+      };
     final service = _service(t, store, SessionRole.team)..connect();
     t.serverConnect();
     await service.joinNewTeam('Los Rápidos');
-    expect(t.emitted.single.data, {'roomCode': _code, 'teamName': 'Los Rápidos'});
+    expect(t.emitted.single.data, {
+      'roomCode': _code,
+      'teamName': 'Los Rápidos',
+    });
     final s = store.read(SessionRole.team, _code);
     expect(s?.token, _token);
     expect(s?.teamId, 't9');
@@ -187,25 +228,32 @@ void main() {
     service.dispose();
   });
 
-  test('joinNewTeam sin conexión da TIMEOUT y no deja un emit en buffer', () async {
-    final store = await _store();
-    final t = FakeTransport();
-    final service = _service(t, store, SessionRole.team);
-    await expectLater(
-      service.joinNewTeam('X'),
-      throwsA(isA<AppException>().having((e) => e.code, 'code', 'TIMEOUT')),
-    );
-    t.serverConnect();
-    await pumpEventQueue();
-    expect(t.buffered, isEmpty);
-    expect(t.emitted, isEmpty);
-    service.dispose();
-  });
+  test(
+    'joinNewTeam sin conexión da TIMEOUT y no deja un emit en buffer',
+    () async {
+      final store = await _store();
+      final t = FakeTransport();
+      final service = _service(t, store, SessionRole.team);
+      await expectLater(
+        service.joinNewTeam('X'),
+        throwsA(isA<AppException>().having((e) => e.code, 'code', 'TIMEOUT')),
+      );
+      t.serverConnect();
+      await pumpEventQueue();
+      expect(t.buffered, isEmpty);
+      expect(t.emitted, isEmpty);
+      service.dispose();
+    },
+  );
 
   test('joinNewTeam espera a que el transporte conecte', () async {
     final store = await _store();
     final t = FakeTransport()
-      ..acks['room:join_team'] = {'ok': true, 'teamId': 't1', 'reconnectToken': _token};
+      ..acks['room:join_team'] = {
+        'ok': true,
+        'teamId': 't1',
+        'reconnectToken': _token,
+      };
     final service = _service(t, store, SessionRole.team);
     final join = service.joinNewTeam('X');
     await pumpEventQueue();
@@ -217,7 +265,11 @@ void main() {
 
   test('ciclo KICKED -> nuevo servicio permite joinNewTeam', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final transports = <FakeTransport>[];
     final container = ProviderContainer(
@@ -225,7 +277,11 @@ void main() {
         sessionStoreProvider.overrideWithValue(store),
         socketTransportFactoryProvider.overrideWithValue(() {
           final t = FakeTransport()
-            ..acks['room:join_team'] = {'ok': true, 'teamId': 't2', 'reconnectToken': _token};
+            ..acks['room:join_team'] = {
+              'ok': true,
+              'teamId': 't2',
+              'reconnectToken': _token,
+            };
           transports.add(t);
           return t;
         }),
@@ -236,11 +292,16 @@ void main() {
     final first = container.read(socketServiceProvider(key));
     transports.single.serverConnect();
     await pumpEventQueue();
-    transports.single.serverEmit('room:error', {'code': 'KICKED', 'message': 'fuera'});
+    transports.single.serverEmit('room:error', {
+      'code': 'KICKED',
+      'message': 'fuera',
+    });
     await pumpEventQueue();
     expect(store.read(SessionRole.team, _code), isNull);
 
-    container.invalidate(socketServiceProvider(key)); // lo que hace RoomScaffold
+    container.invalidate(
+      socketServiceProvider(key),
+    ); // lo que hace RoomScaffold
     final second = container.read(socketServiceProvider(key));
     expect(second, isNot(same(first)));
     transports.last.serverConnect();
@@ -250,10 +311,18 @@ void main() {
 
   test('INVALID_INPUT es fatal y termina la sesión', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = FakeTransport()
-      ..acks['room:join_team'] = {'ok': false, 'code': 'INVALID_INPUT', 'message': 'x'};
+      ..acks['room:join_team'] = {
+        'ok': false,
+        'code': 'INVALID_INPUT',
+        'message': 'x',
+      };
     final service = _service(t, store, SessionRole.team)..connect();
     final notice = service.notices.first;
     t.serverConnect();
@@ -275,7 +344,11 @@ void main() {
 
   test('un error inesperado en _join emite aviso y reintenta', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = _ThrowingOnce();
     final service = _service(t, store, SessionRole.team)..connect();
@@ -304,7 +377,11 @@ void main() {
 
   test('SESSION_REPLACED marca replaced y resume() vuelve a unir', () async {
     final store = await _store(
-      session: const Session(role: SessionRole.team, roomCode: _code, token: _token),
+      session: const Session(
+        role: SessionRole.team,
+        roomCode: _code,
+        token: _token,
+      ),
     );
     final t = FakeTransport();
     final service = _service(t, store, SessionRole.team)..connect();

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../core/app_exception.dart';
 import '../../core/providers.dart';
 import '../../core/session_store.dart';
@@ -12,6 +13,7 @@ import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/room_scaffold.dart';
 import '../team/team_game_screen.dart';
+import '../../shared/widgets/motion.dart';
 
 /// `/play/:roomCode`: lobby del Equipo; fuera de LOBBY delega en la vista de partida (Fase 4).
 class TeamLobbyScreen extends StatelessWidget {
@@ -32,7 +34,11 @@ class TeamLobbyScreen extends StatelessWidget {
                 state: state,
                 send: ref.read(socketServiceProvider(key)).send,
                 onExit: () {
-                  unawaited(ref.read(sessionStoreProvider).clear(SessionRole.team, roomCode));
+                  unawaited(
+                    ref
+                        .read(sessionStoreProvider)
+                        .clear(SessionRole.team, roomCode),
+                  );
                   context.go('/');
                 },
               ),
@@ -64,16 +70,20 @@ class _TeamLobbyBody extends ConsumerWidget {
 
     // Se reconstruye desde el último estado al enviar: un import lento (hasta 60 s)
     // no debe revivir jugadores o playlists borrados mientras tanto.
-    Future<void> mutate(List<_PlayerDraft> Function(List<_PlayerDraft> current) f) {
+    Future<void> mutate(
+      List<_PlayerDraft> Function(List<_PlayerDraft> current) f,
+    ) {
       final latest = switch (ref.read(roomStateProvider(roomKey)).value) {
         TeamState(:final me?) => [
-          for (final p in me.players) (name: p.name, playlistIds: p.playlistIds),
+          for (final p in me.players)
+            (name: p.name, playlistIds: p.playlistIds),
         ],
         _ => players,
       };
       return service.send('lobby:update_team', {
         'players': [
-          for (final p in f(latest)) {'name': p.name, 'playlistIds': p.playlistIds},
+          for (final p in f(latest))
+            {'name': p.name, 'playlistIds': p.playlistIds},
         ],
       });
     }
@@ -84,7 +94,10 @@ class _TeamLobbyBody extends ConsumerWidget {
       List<String> Function(List<String> ids) edit,
     ) => [
       for (final p in all)
-        if (p.name == name) (name: p.name, playlistIds: edit(p.playlistIds)) else p,
+        if (p.name == name)
+          (name: p.name, playlistIds: edit(p.playlistIds))
+        else
+          p,
     ];
 
     return ResponsiveBody(
@@ -112,18 +125,24 @@ class _TeamLobbyBody extends ConsumerWidget {
             player: players[i],
             onRemovePlayer: () => guarded(
               context,
-              () => mutate((all) => [
-                for (final p in all)
-                  if (p.name != players[i].name) p,
-              ]),
+              () => mutate(
+                (all) => [
+                  for (final p in all)
+                    if (p.name != players[i].name) p,
+                ],
+              ),
             ),
             onRemovePlaylist: (id) => guarded(
               context,
               () => mutate(
-                (all) => editPlayer(all, players[i].name, (ids) => [
-                  for (final p in ids)
-                    if (p != id) p,
-                ]),
+                (all) => editPlayer(
+                  all,
+                  players[i].name,
+                  (ids) => [
+                    for (final p in ids)
+                      if (p != id) p,
+                  ],
+                ),
               ),
             ),
             onAddPlaylist: (id) => mutate(
@@ -136,7 +155,9 @@ class _TeamLobbyBody extends ConsumerWidget {
           ),
         _AddPlayerRow(
           onAdd: (name) async {
-            if (players.any((p) => p.name.toLowerCase() == name.toLowerCase())) {
+            if (players.any(
+              (p) => p.name.toLowerCase() == name.toLowerCase(),
+            )) {
               throw const AppException(
                 'NAME_TAKEN',
                 'Ya hay un jugador con ese nombre',
@@ -144,7 +165,10 @@ class _TeamLobbyBody extends ConsumerWidget {
             }
             await mutate((all) {
               if (all.any((p) => p.name.toLowerCase() == name.toLowerCase())) {
-                throw const AppException('NAME_TAKEN', 'Ya hay un jugador con ese nombre');
+                throw const AppException(
+                  'NAME_TAKEN',
+                  'Ya hay un jugador con ese nombre',
+                );
               }
               return [...all, (name: name, playlistIds: <String>[])];
             });
@@ -161,15 +185,21 @@ class _TeamLobbyBody extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
         Text('Equipos en la sala', style: theme.textTheme.titleMedium),
-        for (final t in state.teams)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              t.isReady ? Icons.check_circle : Icons.hourglass_empty,
-              color: t.isReady ? Colors.greenAccent : null,
+        for (final (i, t) in state.teams.indexed)
+          PopIn(
+            key: ValueKey('pop-${t.teamId}'),
+            delay: PopIn.stagger(i),
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                t.isReady ? Icons.check_circle : Icons.hourglass_empty,
+                color: t.isReady ? Brand.neonYellow : null,
+              ),
+              title: Text(
+                t.teamId == state.myTeamId ? '${t.name} (tú)' : t.name,
+              ),
             ),
-            title: Text(t.teamId == state.myTeamId ? '${t.name} (tú)' : t.name),
           ),
       ],
     );
@@ -341,7 +371,12 @@ class _InputRowState extends State<_InputRow> {
           child: TextField(
             controller: _controller,
             maxLength: widget.maxLength,
-            buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+            buildCounter: (
+              _, {
+              required currentLength,
+              required isFocused,
+              maxLength,
+            }) => null,
             decoration: InputDecoration(labelText: widget.label, isDense: true),
             onSubmitted: (_) => _busy ? null : _submit(),
           ),

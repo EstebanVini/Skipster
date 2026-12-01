@@ -146,6 +146,7 @@ class TeamGameScreen extends StatelessWidget {
             label: turn.skipUsed ? 'Skip usado' : 'Hacer Skip ($penalty pts)',
             icon: Icons.skip_next,
             outlined: true,
+            wiggle: true,
             onPressed: turn.skipUsed ? null : () => send('team:use_skip'),
           ),
         ],
@@ -158,9 +159,12 @@ class TeamGameScreen extends StatelessWidget {
             style: theme.textTheme.titleSmall,
           ),
           TimelineView(
+            key: ValueKey(active.teamId),
             cards: active.timeline,
             interactive: isMine && s.status == MatchStatus.turnGuessingTimer,
-            selectedSlot: slotStillPending(s.status) ? turn?.selectedSlotIndex : null,
+            selectedSlot: slotStillPending(s.status)
+                ? turn?.selectedSlotIndex
+                : null,
             onSelect: (i) => _select(context, i),
           ),
         ],

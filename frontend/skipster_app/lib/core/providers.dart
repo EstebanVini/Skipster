@@ -57,19 +57,17 @@ final noticesProvider = StreamProvider.family<SocketNotice, RoomKey>(
 );
 
 /// Resumen de una playlist por id (el backend responde desde caché tras la primera importación).
-final playlistSummaryProvider = FutureProvider.autoDispose.family<PlaylistSummary, String>((
-  ref,
-  id,
-) async {
-  try {
-    return await ref
-        .watch(apiClientProvider)
-        .importPlaylist('https://open.spotify.com/playlist/$id');
-  } on Object catch (e) {
-    debugPrint('Playlist summary $id failed: $e');
-    rethrow;
-  }
-});
+final playlistSummaryProvider = FutureProvider.autoDispose
+    .family<PlaylistSummary, String>((ref, id) async {
+      try {
+        return await ref
+            .watch(apiClientProvider)
+            .importPlaylist('https://open.spotify.com/playlist/$id');
+      } on Object catch (e) {
+        debugPrint('Playlist summary $id failed: $e');
+        rethrow;
+      }
+    });
 
 /// Verifica que la sala exista y siga en LOBBY (pantalla de unirse).
 final roomInfoProvider = FutureProvider.autoDispose.family<RoomInfo, String>(

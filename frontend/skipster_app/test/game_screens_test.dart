@@ -20,7 +20,10 @@ Map<String, Object?> _json(
   ...base(
     role,
     status: status,
-    currentTurn: {...turn(track: track), ...turnOverrides},
+    currentTurn: {
+      ...turn(track: track),
+      ...turnOverrides,
+    },
   ),
   if (role == 'team') 'myTeamId': me,
 };
@@ -41,7 +44,13 @@ Future<List<String>> _pumpTeam(
       home: Scaffold(
         body: TeamGameScreen(
           state: TeamState.fromJson(
-            _json('team', status, me: me, turnOverrides: turnOverrides, track: track),
+            _json(
+              'team',
+              status,
+              me: me,
+              turnOverrides: turnOverrides,
+              track: track,
+            ),
           ),
           send: (e, [d = const {}]) async => sent.add('$e ${jsonEncode(d)}'),
           onExit: () {},
@@ -79,13 +88,18 @@ Future<List<String>> _pumpHost(
 }
 
 bool _enabled(WidgetTester tester, String label) {
-  final b = find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton));
+  final b = find.ancestor(
+    of: find.text(label),
+    matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+  );
   return tester.widget<ButtonStyleButton>(b.first).onPressed != null;
 }
 
 void main() {
   group('equipo activo', () {
-    testWidgets('AUDIO_PLAYBACK: Skip con penalización; sin slots', (tester) async {
+    testWidgets('AUDIO_PLAYBACK: Skip con penalización; sin slots', (
+      tester,
+    ) async {
       final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
       expect(find.text('Es tu turno'), findsOneWidget);
       expect(_enabled(tester, 'Hacer Skip (-25 pts)'), isTrue);
@@ -96,22 +110,37 @@ void main() {
     });
 
     testWidgets('skipUsed deshabilita el Skip', (tester) async {
-      await _pumpTeam(tester, 'TURN_GUESSING_TIMER', turnOverrides: {'skipUsed': true});
+      await _pumpTeam(
+        tester,
+        'TURN_GUESSING_TIMER',
+        turnOverrides: {'skipUsed': true},
+      );
       expect(find.text('Skip usado'), findsOneWidget);
       expect(_enabled(tester, 'Skip usado'), isFalse);
     });
 
-    testWidgets('GUESSING: slots interactivos emiten team:select_slot', (tester) async {
+    testWidgets('GUESSING: slots interactivos emiten team:select_slot', (
+      tester,
+    ) async {
       final sent = await _pumpTeam(tester, 'TURN_GUESSING_TIMER');
       expect(find.byKey(const Key('countdown')), findsOneWidget);
-      expect(find.text('+ Colocar aquí'), findsNWidgets(2)); // 1 carta -> 2 huecos
+      expect(
+        find.text('+ Colocar aquí'),
+        findsNWidgets(2),
+      ); // 1 carta -> 2 huecos
       await tester.tap(find.byKey(const Key('slot-1')));
       await tester.pump();
       expect(sent, ['team:select_slot {"slotIndex":1}']);
     });
 
-    testWidgets('HOST_GRADING: ni slots ni Skip; marca el hueco elegido', (tester) async {
-      await _pumpTeam(tester, 'HOST_GRADING', turnOverrides: {'selectedSlotIndex': 0, 'timerEndsAt': null});
+    testWidgets('HOST_GRADING: ni slots ni Skip; marca el hueco elegido', (
+      tester,
+    ) async {
+      await _pumpTeam(
+        tester,
+        'HOST_GRADING',
+        turnOverrides: {'selectedSlotIndex': 0, 'timerEndsAt': null},
+      );
       expect(find.text('+ Colocar aquí'), findsNothing);
       expect(find.byKey(const Key('skip')), findsNothing);
       expect(find.textContaining('Elegido: Antes de 1999'), findsOneWidget);
@@ -130,12 +159,20 @@ void main() {
       expect(find.byKey(const Key('skip')), findsNothing);
     });
 
-    testWidgets('BONUS_DECISION: no marca un hueco (la carta ya se insertó)', (tester) async {
-      await _pumpTeam(tester, 'BONUS_DECISION', turnOverrides: {'selectedSlotIndex': 1});
+    testWidgets('BONUS_DECISION: no marca un hueco (la carta ya se insertó)', (
+      tester,
+    ) async {
+      await _pumpTeam(
+        tester,
+        'BONUS_DECISION',
+        turnOverrides: {'selectedSlotIndex': 1},
+      );
       expect(find.textContaining('Elegido'), findsNothing);
     });
 
-    testWidgets('TURN_SUMMARY: muestra la canción revelada y espera al host', (tester) async {
+    testWidgets('TURN_SUMMARY: muestra la canción revelada y espera al host', (
+      tester,
+    ) async {
       await _pumpTeam(
         tester,
         'TURN_SUMMARY',
@@ -149,8 +186,14 @@ void main() {
   });
 
   group('equipo inactivo', () {
-    for (final status in ['TURN_AUDIO_PLAYBACK', 'TURN_GUESSING_TIMER', 'BONUS_DECISION']) {
-      testWidgets('$status: sin controles; ve de quién es el turno', (tester) async {
+    for (final status in [
+      'TURN_AUDIO_PLAYBACK',
+      'TURN_GUESSING_TIMER',
+      'BONUS_DECISION',
+    ]) {
+      testWidgets('$status: sin controles; ve de quién es el turno', (
+        tester,
+      ) async {
         await _pumpTeam(tester, status, me: 't2');
         expect(find.text('Turno de Team t1'), findsOneWidget);
         expect(find.byKey(const Key('skip')), findsNothing);
@@ -167,21 +210,25 @@ void main() {
   });
 
   group('host', () {
-    testWidgets('AUDIO_PLAYBACK: datos completos; modal con embed; cerrar emite embed_closed', (tester) async {
-      final sent = await _pumpHost(tester, 'TURN_AUDIO_PLAYBACK');
-      for (final t in ['Álbum: Album', 'Año: 1999', 'Playlist de: Ana']) {
-        expect(find.text(t), findsOneWidget, reason: t);
-      }
-      expect(find.byKey(const Key('score-t1')), findsOneWidget);
-      expect(find.byKey(const Key('score-t2')), findsOneWidget);
-      await tester.tap(find.text('Reproducir canción'));
-      await tester.pumpAndSettle();
-      expect(find.text('EMBED abc'), findsOneWidget);
-      expect(sent, isEmpty);
-      await tester.tap(find.byKey(const Key('close-embed')));
-      await tester.pumpAndSettle();
-      expect(sent, ['host:embed_closed {}']);
-    });
+    testWidgets(
+      'AUDIO_PLAYBACK: datos completos; modal con embed; cerrar emite embed_closed',
+      (tester) async {
+        final sent = await _pumpHost(tester, 'TURN_AUDIO_PLAYBACK');
+        for (final t in ['Álbum: Album', 'Año: 1999', 'Playlist de: Ana']) {
+          expect(find.text(t), findsOneWidget, reason: t);
+        }
+        expect(find.byKey(const Key('score-t1')), findsOneWidget);
+        expect(find.byKey(const Key('score-t2')), findsOneWidget);
+        await tester.tap(find.text('Reproducir canción'));
+        // El vinilo gira sin parar en este estado: no se puede usar pumpAndSettle.
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('EMBED abc'), findsOneWidget);
+        expect(sent, isEmpty);
+        await tester.tap(find.byKey(const Key('close-embed')));
+        await tester.pump(const Duration(seconds: 1));
+        expect(sent, ['host:embed_closed {}']);
+      },
+    );
 
     testWidgets('GUESSING: contador; calificar deshabilitado', (tester) async {
       await _pumpHost(tester, 'TURN_GUESSING_TIMER');
@@ -189,7 +236,9 @@ void main() {
       expect(_enabled(tester, 'Sí'), isFalse);
     });
 
-    testWidgets('HOST_GRADING: Sí/Parcial/No emiten host:grade_turn', (tester) async {
+    testWidgets('HOST_GRADING: Sí/Parcial/No emiten host:grade_turn', (
+      tester,
+    ) async {
       final sent = await _pumpHost(
         tester,
         'HOST_GRADING',
@@ -199,17 +248,26 @@ void main() {
         await tester.tap(find.text(l));
         await tester.pump();
       }
-      expect(sent, ['host:grade_turn {"grade":"YES"}', 'host:grade_turn {"grade":"PARTIAL"}', 'host:grade_turn {"grade":"NO"}']);
+      expect(sent, [
+        'host:grade_turn {"grade":"YES"}',
+        'host:grade_turn {"grade":"PARTIAL"}',
+        'host:grade_turn {"grade":"NO"}',
+      ]);
     });
 
-    testWidgets('HOST_BONUS_GRADING: álbum visible y Aprobar/Rechazar', (tester) async {
+    testWidgets('HOST_BONUS_GRADING: álbum visible y Aprobar/Rechazar', (
+      tester,
+    ) async {
       final sent = await _pumpHost(tester, 'HOST_BONUS_GRADING');
       expect(find.text('Álbum: Album'), findsOneWidget);
       await tester.tap(find.text('Aprobar'));
       await tester.pump();
       await tester.tap(find.text('Rechazar'));
       await tester.pump();
-      expect(sent, ['host:grade_bonus {"approved":true}', 'host:grade_bonus {"approved":false}']);
+      expect(sent, [
+        'host:grade_bonus {"approved":true}',
+        'host:grade_bonus {"approved":false}',
+      ]);
     });
 
     testWidgets('TURN_SUMMARY: resultado y Siguiente turno', (tester) async {
@@ -268,8 +326,18 @@ void main() {
     });
 
     test('rankTeams comparte lugar en empates', () {
-      final r = rankTeams([t('a', 10), t('b', 30), t('c', 30), t('d', 5)], const []);
-      expect(r.map((e) => (e.team.teamId, e.rank)), [('b', 1), ('c', 1), ('a', 3), ('d', 4)]);
+      final r = rankTeams([
+        t('a', 10),
+        t('b', 30),
+        t('c', 30),
+        t('d', 5),
+      ], const []);
+      expect(r.map((e) => (e.team.teamId, e.rank)), [
+        ('b', 1),
+        ('c', 1),
+        ('a', 3),
+        ('d', 4),
+      ]);
     });
   });
 }

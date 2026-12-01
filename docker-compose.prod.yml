@@ -23,7 +23,11 @@ services:
       postgres: { condition: service_healthy }
 
   backend:
-    build: { context: ./backend }
+    build:
+      context: ./backend
+      # Build de Flutter Web dentro de la imagen; sirve el backend con STATIC_DIR=/app/public.
+      additional_contexts: { frontend: ./frontend/skipster_app }
+      args: { API_URL: "${API_URL:-}" }
     restart: unless-stopped
     # Por defecto solo en localhost: publícalo con un reverse proxy (nginx/Caddy/Cloudflare Tunnel).
     ports: ["${BACKEND_BIND:-127.0.0.1}:3001:3001"]
@@ -34,12 +38,11 @@ services:
       DATABASE_URL: postgresql://skipster:${POSTGRES_PASSWORD}@postgres:5432/skipster
       MONGODB_URI: mongodb://skipster_app:${MONGO_APP_PASSWORD}@mongo:27017/skipster
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
-      SPOTIFY_WORKER_URL: ${SPOTIFY_WORKER_URL:-https://spotify-playlist-worker.esteban-viniegra.workers.dev}
+      SPOTIFY_WORKER_URL: ${SPOTIFY_WORKER_URL:?define SPOTIFY_WORKER_URL en .env}
       SPOTIFY_WORKER_SECRET: ${SPOTIFY_WORKER_SECRET:?define SPOTIFY_WORKER_SECRET en .env}
       # IP/CIDR del reverse proxy (nunca "true"); vacío si no hay proxy.
       TRUST_PROXY: ${TRUST_PROXY:-}
-      # Con el build de Flutter: agrega el volumen ./frontend/build/web:/app/public:ro y STATIC_DIR=/app/public.
-      STATIC_DIR: ${STATIC_DIR:-}
+      # El build de Flutter Web ya viene en la imagen (/app/public); la imagen fija STATIC_DIR.
     depends_on:
       migrate: { condition: service_completed_successfully }
       mongo: { condition: service_healthy }

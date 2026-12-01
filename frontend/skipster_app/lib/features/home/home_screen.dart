@@ -4,13 +4,17 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_exception.dart';
+import '../../core/brand.dart';
 import '../../core/providers.dart';
 import '../../core/router.dart';
 import '../../core/session_store.dart';
 import '../../models/models.dart';
 import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
+import '../../shared/widgets/skipster_logo.dart';
+import '../../shared/widgets/vinyl_disc.dart';
 import 'settings_editor.dart';
+import '../../shared/widgets/motion.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -59,7 +63,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _join() => _run(() async {
     final code = _normalizedCode();
     if (!roomCodeRe.hasMatch(code)) {
-      throw const AppException('INVALID_CODE', 'El código debe ser como SKP-1234');
+      throw const AppException(
+        'INVALID_CODE',
+        'El código debe ser como SKP-1234',
+      );
     }
     // Equipo ya unido: el router lo manda a /play aunque la partida haya empezado.
     final hasSession =
@@ -77,90 +84,101 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: SafeArea(
-        child: ResponsiveBody(
-          children: [
-            const SizedBox(height: 24),
-            Icon(Icons.queue_music, size: 64, color: theme.colorScheme.primary),
-            const SizedBox(height: 8),
-            Text(
-              'Skipster',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
+      body: Stack(
+        children: [
+          // Vinilo decorativo muy tenue (vectorial, sin imágenes pesadas).
+          Positioned(
+            right: -90,
+            top: 120,
+            child: IgnorePointer(
+              child: Opacity(opacity: 0.07, child: const VinylDisc(size: 320)),
             ),
-            Text(
-              'Trivia musical: ordena las canciones en tu línea del tiempo',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 32),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Soy el Host', style: theme.textTheme.titleLarge),
-                    const SizedBox(height: 8),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text('Ajustes de la partida'),
-                      subtitle: const Text(
-                        'Solo se pueden definir al crear la sala',
-                      ),
-                      children: [
-                        SettingsEditor(
-                          settings: _settings,
-                          onChanged: (s) => setState(() => _settings = s),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _create,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Crear partida como Host'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Tengo un código', style: theme.textTheme.titleLarge),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _code,
-                      textCapitalization: TextCapitalization.characters,
-                      textInputAction: TextInputAction.go,
-                      inputFormatters: [
-                        LengthLimitingTextInputFormatter(8),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: 'Código de sala',
-                        hintText: 'SKP-1234',
-                      ),
-                      onSubmitted: (_) => _busy ? null : _join(),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.tonal(
-                      onPressed: _busy ? null : _join,
-                      child: const Text('Unirme como equipo'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+          SafeArea(child: _content(theme)),
+        ],
       ),
+    );
+  }
+
+  Widget _content(ThemeData theme) {
+    return ResponsiveBody(
+      children: [
+        const SizedBox(height: 8),
+        const Center(child: SlamIn(child: SkipsterLogo.full(width: 300))),
+        const SizedBox(height: 8),
+        Text(
+          'Ordena las canciones en tu línea del tiempo',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: Brand.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 32),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('SOY EL HOST', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Ajustes de la partida'),
+                  subtitle: const Text(
+                    'Solo se pueden definir al crear la sala',
+                  ),
+                  children: [
+                    SettingsEditor(
+                      settings: _settings,
+                      onChanged: (s) => setState(() => _settings = s),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Squash(
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _create,
+                    icon: const Icon(Icons.add),
+                    label: const Text('CREAR PARTIDA'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('TENGO UN CÓDIGO', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _code,
+                  textCapitalization: TextCapitalization.characters,
+                  textInputAction: TextInputAction.go,
+                  inputFormatters: [LengthLimitingTextInputFormatter(8)],
+                  decoration: const InputDecoration(
+                    labelText: 'Código de sala',
+                    hintText: 'SKP-1234',
+                  ),
+                  onSubmitted: (_) => _busy ? null : _join(),
+                ),
+                const SizedBox(height: 12),
+                Squash(
+                  child: OutlinedButton(
+                    onPressed: _busy ? null : _join,
+                    child: const Text('UNIRME COMO EQUIPO'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

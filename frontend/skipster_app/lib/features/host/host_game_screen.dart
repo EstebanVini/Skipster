@@ -5,6 +5,7 @@ import '../../core/socket_service.dart';
 import '../../models/models.dart';
 import '../../shared/widgets/async_button.dart';
 import '../../shared/widgets/countdown.dart';
+import '../../shared/widgets/vinyl_disc.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/scoreboard.dart';
 import '../../shared/widgets/spotify_embed/spotify_embed_player.dart';
@@ -154,6 +155,17 @@ class _HostGameScreenState extends State<HostGameScreen> {
             textAlign: TextAlign.center,
             style: theme.textTheme.titleLarge,
           ),
+        if (team != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            // Gira mientras suena la canción del turno (AUDIO_PLAYBACK).
+            child: Center(
+              child: VinylDisc(
+                size: 72,
+                spinning: s.status == MatchStatus.turnAudioPlayback,
+              ),
+            ),
+          ),
         if (s.status == MatchStatus.turnGuessingTimer &&
             turn?.timerEndsAt != null)
           Center(
@@ -181,9 +193,12 @@ class _HostGameScreenState extends State<HostGameScreen> {
             style: theme.textTheme.titleSmall,
           ),
           TimelineView(
+            key: ValueKey(team.teamId),
             cards: team.timeline,
             interactive: false,
-            selectedSlot: slotStillPending(s.status) ? turn?.selectedSlotIndex : null,
+            selectedSlot: slotStillPending(s.status)
+                ? turn?.selectedSlotIndex
+                : null,
           ),
         ],
       ],

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/models.dart';
+import '../../shared/widgets/motion.dart';
 
 /// Ancho a partir del cual la línea del tiempo es horizontal.
 const timelineWideBreakpoint = 640.0;
@@ -15,11 +16,13 @@ String slotLabel(List<TimelineCard> cards, int slot) {
 
 /// El hueco elegido solo tiene sentido hasta la calificación: después la carta ya se insertó y los índices cambian.
 bool slotStillPending(MatchStatus status) =>
-    status == MatchStatus.turnGuessingTimer || status == MatchStatus.hostGrading;
+    status == MatchStatus.turnGuessingTimer ||
+    status == MatchStatus.hostGrading;
 
 /// Línea del tiempo: horizontal en ancho, vertical en angosto. Cada hueco es un botón
 /// "+ Colocar aquí" que llama [onSelect] con su índice, solo si [interactive].
-class TimelineView extends StatelessWidget {
+/// Las cartas entran escalonadas con rebote; una carta nueva hace "stamp".
+class TimelineView extends StatefulWidget {
   const TimelineView({
     super.key,
     required this.cards,
@@ -36,17 +39,55 @@ class TimelineView extends StatelessWidget {
   final int? selectedSlot;
 
   @override
+  State<TimelineView> createState() => _TimelineViewState();
+}
+
+class _TimelineViewState extends State<TimelineView> {
+  // Claves de las cartas ya mostradas: las nuevas (tras el primer build) hacen stamp.
+  Set<String> _seen = {};
+  bool _first = true;
+
+  /// Clave estable por carta (sufijo si el mismo spotifyId se repite).
+  static List<String> _keys(List<TimelineCard> cards) {
+    final count = <String, int>{};
+    return [
+      for (final c in cards)
+        '${c.spotifyId}#${count.update(c.spotifyId, (n) => n + 1, ifAbsent: () => 0)}',
+    ];
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final cards = widget.cards;
+    final keys = _keys(cards);
+    final fresh = _first ? const <String>{} : keys.toSet().difference(_seen);
+    final initial = _first;
+    _seen = keys.toSet();
+    _first = false;
     final items = <Widget>[
       for (var i = 0; i <= cards.length; i++) ...[
-        _Slot(
-          index: i,
-          label: slotLabel(cards, i),
-          interactive: interactive,
-          selected: selectedSlot == i,
-          onSelect: onSelect,
+        KeyedSubtree(
+          key: ValueKey('s$i'),
+          child: _Slot(
+            index: i,
+            label: slotLabel(cards, i),
+            interactive: widget.interactive,
+            selected: widget.selectedSlot == i,
+            onSelect: widget.onSelect,
+          ),
         ),
-        if (i < cards.length) _CardTile(card: cards[i]),
+        if (i < cards.length)
+          KeyedSubtree(
+            key: ValueKey('c${keys[i]}'),
+            child: Stamp(
+              enabled: fresh.contains(keys[i]),
+              child: PopIn(
+                enabled: initial,
+                delay: PopIn.stagger(i),
+                child: _CardTile(card: cards[i]),
+              ),
+            ),
+          ),
       ],
     ];
     return LayoutBuilder(
@@ -102,7 +143,9 @@ class _Slot extends StatelessWidget {
           children: [
             const Icon(Icons.push_pin, size: 16),
             const SizedBox(width: 6),
-            Flexible(child: Text('Elegido: $label', textAlign: TextAlign.center)),
+            Flexible(
+              child: Text('Elegido: $label', textAlign: TextAlign.center),
+            ),
           ],
         ),
       );

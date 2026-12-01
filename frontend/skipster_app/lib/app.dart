@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/providers.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
+import 'shared/widgets/grain_background.dart';
 
 final routerProvider = Provider<GoRouter>(
   (ref) => buildRouter(ref.watch(sessionStoreProvider)),
@@ -19,6 +20,8 @@ class SkipsterApp extends ConsumerWidget {
       title: 'Skipster',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      builder: (context, child) =>
+          GrainOverlay(child: child ?? const SizedBox.shrink()),
       routerConfig: ref.watch(routerProvider),
     );
   }

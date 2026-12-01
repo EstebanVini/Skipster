@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/models.dart';
+import 'motion.dart';
 
 /// Texto del resultado de un turno (para `TURN_SUMMARY`).
 class TurnResult extends StatelessWidget {
@@ -29,7 +30,7 @@ class TurnResult extends StatelessWidget {
           null => 'Bono de álbum sin calificar',
         },
     ];
-    return Column(
+    final column = Column(
       children: [
         for (final l in lines)
           Text(
@@ -39,5 +40,11 @@ class TurnResult extends StatelessWidget {
           ),
       ],
     );
+    // Acierto: rayo neón; fallo: sacudida. Se reproduce una vez al aparecer el resumen.
+    return switch (turn.timelineCorrect) {
+      true => LightningFlash(child: column),
+      false => Shake(playOnInit: true, child: column),
+      null => column,
+    };
   }
 }

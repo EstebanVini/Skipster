@@ -6,6 +6,8 @@ import '../../core/providers.dart';
 import '../../core/session_store.dart';
 import '../../shared/snack.dart';
 import '../../shared/widgets/responsive_body.dart';
+import '../../shared/widgets/skipster_app_bar.dart';
+import '../../shared/widgets/splash_screen.dart';
 
 /// `/join/:roomCode`: el equipo elige nombre y entra a la sala.
 class JoinScreen extends ConsumerStatefulWidget {
@@ -53,7 +55,7 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
     final room = ref.watch(roomInfoProvider(widget.roomCode));
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text('Sala ${widget.roomCode}')),
+      appBar: skipsterAppBar('Sala ${widget.roomCode}'),
       body: SafeArea(
         child: ResponsiveBody(
           children: [
@@ -90,7 +92,7 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
                 text: error.toString(),
                 onHome: () => context.go('/'),
               ),
-              _ => const Center(child: CircularProgressIndicator()),
+              _ => const SplashScreen(message: 'Buscando la sala…'),
             },
           ],
         ),
@@ -111,7 +113,10 @@ class _Message extends StatelessWidget {
       children: [
         Text(text, textAlign: TextAlign.center),
         const SizedBox(height: 16),
-        OutlinedButton(onPressed: onHome, child: const Text('Volver al inicio')),
+        OutlinedButton(
+          onPressed: onHome,
+          child: const Text('Volver al inicio'),
+        ),
       ],
     );
   }

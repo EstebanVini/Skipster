@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:allowBackup="false"
-        android:label="skipster_app"
+        android:label="Skipster"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

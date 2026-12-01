@@ -26,8 +26,14 @@ sealed class Ack {
     if (raw is Map<Object?, Object?>) {
       if (raw['ok'] == true) {
         return AckOk(
-          teamId: switch (raw['teamId']) { final String v => v, _ => null },
-          reconnectToken: switch (raw['reconnectToken']) { final String v => v, _ => null },
+          teamId: switch (raw['teamId']) {
+            final String v => v,
+            _ => null,
+          },
+          reconnectToken: switch (raw['reconnectToken']) {
+            final String v => v,
+            _ => null,
+          },
         );
       }
       if (raw case {'ok': false, 'code': String code, 'message': String msg}) {
@@ -156,7 +162,10 @@ class SocketService {
         await transport
             .emitWithAck(isHost ? 'room:join_host' : 'room:join_team', {
               'roomCode': roomCode,
-              if (isHost) 'hostToken': session.token else 'reconnectToken': session.token,
+              if (isHost)
+                'hostToken': session.token
+              else
+                'reconnectToken': session.token,
             })
             .timeout(ackTimeout),
       );
@@ -173,16 +182,22 @@ class SocketService {
           }
       }
     } on TimeoutException {
-      _notify(SocketNotice('TIMEOUT', 'El servidor no respondió, reintentando…'));
+      _notify(
+        SocketNotice('TIMEOUT', 'El servidor no respondió, reintentando…'),
+      );
       _scheduleRetry();
     } on FormatException catch (e) {
       debugPrint('Bad join ack: $e');
-      _notify(SocketNotice('BAD_RESPONSE', 'Respuesta inesperada del servidor'));
+      _notify(
+        SocketNotice('BAD_RESPONSE', 'Respuesta inesperada del servidor'),
+      );
       _scheduleRetry();
     } on Object catch (e, st) {
       // _join corre con unawaited: cualquier otro fallo se perdería en silencio.
       debugPrint('Join failed: $e\n$st');
-      _notify(SocketNotice('JOIN_FAILED', 'No se pudo unir a la sala, reintentando…'));
+      _notify(
+        SocketNotice('JOIN_FAILED', 'No se pudo unir a la sala, reintentando…'),
+      );
       _scheduleRetry();
     }
   }
@@ -221,7 +236,12 @@ class SocketService {
       );
     } on FormatException catch (e) {
       debugPrint('Bad room state: $e');
-      _notify(SocketNotice('BAD_STATE', 'Estado de sala inválido recibido del servidor'));
+      _notify(
+        SocketNotice(
+          'BAD_STATE',
+          'Estado de sala inválido recibido del servidor',
+        ),
+      );
     }
   }
 
@@ -259,7 +279,10 @@ class SocketService {
     });
     final (teamId, token) = switch (ack) {
       AckOk(teamId: final String id, reconnectToken: final String t) => (id, t),
-      _ => throw const AppException('BAD_RESPONSE', 'Respuesta inesperada del servidor'),
+      _ => throw const AppException(
+        'BAD_RESPONSE',
+        'Respuesta inesperada del servidor',
+      ),
     };
     await store.save(
       Session(role: role, roomCode: roomCode, token: token, teamId: teamId),
@@ -268,9 +291,15 @@ class SocketService {
   }
 
   /// Emite una acción de juego/lobby y espera su ack. Lanza [AppException] si falla.
-  Future<void> send(String event, [Map<String, Object?> data = const {}]) async {
+  Future<void> send(
+    String event, [
+    Map<String, Object?> data = const {},
+  ]) async {
     if (!_joined) {
-      throw const AppException('NOT_CONNECTED', 'Sin conexión con la sala, reintentando…');
+      throw const AppException(
+        'NOT_CONNECTED',
+        'Sin conexión con la sala, reintentando…',
+      );
     }
     await _emit(event, {'roomCode': roomCode, ...data});
   }
@@ -282,13 +311,19 @@ class SocketService {
     try {
       await _connects.stream.first.timeout(ackTimeout);
     } on TimeoutException {
-      throw const AppException('TIMEOUT', 'No se pudo conectar con el servidor');
+      throw const AppException(
+        'TIMEOUT',
+        'No se pudo conectar con el servidor',
+      );
     }
   }
 
   Future<AckOk> _emit(String event, Map<String, Object?> payload) async {
     if (!transport.isConnected) {
-      throw const AppException('NOT_CONNECTED', 'Sin conexión con la sala, reintentando…');
+      throw const AppException(
+        'NOT_CONNECTED',
+        'Sin conexión con la sala, reintentando…',
+      );
     }
     try {
       final ack = Ack.parse(
@@ -296,12 +331,21 @@ class SocketService {
       );
       return switch (ack) {
         AckOk() => ack,
-        AckError(:final code, :final message) => throw AppException(code, message),
+        AckError(:final code, :final message) => throw AppException(
+          code,
+          message,
+        ),
       };
     } on TimeoutException {
-      throw const AppException('TIMEOUT', 'No se pudo conectar con el servidor');
+      throw const AppException(
+        'TIMEOUT',
+        'No se pudo conectar con el servidor',
+      );
     } on FormatException {
-      throw const AppException('BAD_RESPONSE', 'Respuesta inesperada del servidor');
+      throw const AppException(
+        'BAD_RESPONSE',
+        'Respuesta inesperada del servidor',
+      );
     }
   }
 
@@ -318,4 +362,7 @@ class SocketService {
 }
 
 /// Firma de [SocketService.send]; las pantallas de juego la reciben para poder probarse sin socket.
-typedef SendEvent = Future<void> Function(String event, [Map<String, Object?> data]);
+typedef SendEvent = Future<void> Function(
+  String event, [
+  Map<String, Object?> data,
+]);

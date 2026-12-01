@@ -6,6 +6,9 @@ import '../../core/providers.dart';
 import '../../core/session_store.dart';
 import '../../models/models.dart';
 import '../snack.dart';
+import 'skipster_app_bar.dart';
+import 'splash_screen.dart';
+import '../../core/brand.dart';
 
 /// Marco común de las pantallas de sala: título, aviso de reconexión,
 /// avisos del servidor (SnackBar; expulsión/sesión inválida sale de la sala) y estado.
@@ -43,7 +46,7 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
 
     if (ref.watch(replacedProvider(roomKey)).value ?? false) {
       return Scaffold(
-        appBar: AppBar(title: Text(title)),
+        appBar: skipsterAppBar(title),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -72,11 +75,11 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: skipsterAppBar(title),
       body: SafeArea(
         child: Column(
           children: [
-            if (!connected)
+            if (!connected && state.hasValue)
               Container(
                 width: double.infinity,
                 color: Theme.of(context).colorScheme.errorContainer,
@@ -86,6 +89,7 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onErrorContainer,
+                    fontFamily: Brand.fontBody,
                   ),
                 ),
               ),
@@ -96,7 +100,11 @@ class RoomScaffold<T extends RoomState> extends ConsumerWidget {
                 AsyncError() => const Center(
                   child: Text('No se pudo leer el estado de la sala'),
                 ),
-                _ => const Center(child: CircularProgressIndicator()),
+                _ => SplashScreen(
+                  message: connected
+                      ? 'Cargando sala…'
+                      : 'Conectando con la sala…',
+                ),
               },
             ),
           ],

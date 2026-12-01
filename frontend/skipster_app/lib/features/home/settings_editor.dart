@@ -131,7 +131,9 @@ class _StepperRow extends StatelessWidget {
         Expanded(child: Text(label)),
         IconButton(
           tooltip: 'Menos',
-          onPressed: value > min ? () => onChanged(math.max(value - step, min)) : null,
+          onPressed: value > min
+              ? () => onChanged(math.max(value - step, min))
+              : null,
           icon: const Icon(Icons.remove_circle_outline),
         ),
         SizedBox(
@@ -144,7 +146,9 @@ class _StepperRow extends StatelessWidget {
         ),
         IconButton(
           tooltip: 'Más',
-          onPressed: value < max ? () => onChanged(math.min(value + step, max)) : null,
+          onPressed: value < max
+              ? () => onChanged(math.min(value + step, max))
+              : null,
           icon: const Icon(Icons.add_circle_outline),
         ),
       ],

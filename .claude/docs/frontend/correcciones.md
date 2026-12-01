@@ -35,3 +35,17 @@ Ejecución: `flutter run -d emulator-5554 --dart-define=API_URL=http://10.0.2.2:
 
 ## Entorno
 - Docker Desktop se cuelga con poca RAM (emulador + Gradle + contenedores). Si `docker ps` no responde: `./gradlew --stop`, `systemctl --user restart docker-desktop` y `docker compose up -d`.
+
+## Fase 5 frontend: marca, animaciones y E2E (3 navegadores)
+E2E: host + 2 equipos en 3 contextos de Chrome (Playwright, headless) contra el backend real con las 2 playlists de prueba; partida completa con skip, colocación errónea, Parcial, bono aprobado/rechazado y podio. Sin errores de consola.
+
+| # | Síntoma | Causa | Arreglo |
+| :- | :- | :- | :- |
+| F1 | Loader eterno en producción | CSP bloqueaba el `<script>` inline de `index.html` | Movido a `web/loader.js` |
+| F2 | La app no cargaba con CSP | CanvasKit se descargaba de gstatic | Build con `--no-web-resources-cdn` (ya en el Dockerfile) |
+| F3 | Portadas bloqueadas | `connect-src` sin CDNs de Deezer/iTunes | Añadidos `*.dzcdn.net` y `*.mzstatic.com` |
+| F4 | Rutas SPA con 404 y archivos inexistentes con 200 | Fallback SPA heredaba 404 / respondía a todo | `200` explícito y solo rutas sin extensión |
+| F5 | Todas las cartas hacían "stamp" al cambiar de turno | `TimelineView` sin `key` | `ValueKey(teamId)` |
+| F6 | URL del Worker como default en compose | Valor versionado | Ahora `SPOTIFY_WORKER_URL` es obligatorio en `.env` |
+
+Pendiente: `GrainOverlay` sobre el iframe de Spotify (probar fps y clic en play con audio real); HSTS/Permissions-Policy en el proxy; fijar Flutter del Dockerfile por commit.

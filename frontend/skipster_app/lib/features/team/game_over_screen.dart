@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brand.dart';
 import '../../models/models.dart';
+import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
 
 /// Posición por puntaje con empates: equipos con el mismo puntaje comparten lugar (1, 1, 3…).
@@ -57,9 +59,11 @@ class GameOverScreen extends StatelessWidget {
     final order = podium.length == 3
         ? [podium[1], podium[0], podium[2]]
         : podium;
-    return ResponsiveBody(
+    final body = ResponsiveBody(
       children: [
-        const Icon(Icons.emoji_events, size: 64, color: Colors.amber),
+        const PopIn(
+          child: Icon(Icons.emoji_events, size: 64, color: Brand.neonYellow),
+        ),
         Text(
           switch (winners.length) {
             0 => 'Fin de la partida',
@@ -99,6 +103,12 @@ class GameOverScreen extends StatelessWidget {
         ),
       ],
     );
+    return Stack(
+      children: [
+        body,
+        const Positioned.fill(child: ConfettiBurst()),
+      ],
+    );
   }
 }
 
@@ -123,45 +133,57 @@ class _PodiumBar extends StatelessWidget {
       _ => 70.0,
     };
     final color = switch (rank) {
-      1 => Colors.amber,
-      2 => Colors.blueGrey.shade200,
-      _ => Colors.brown.shade300,
+      1 => Brand.neonYellow,
+      2 => Brand.electricCyan,
+      _ => Brand.punkMagenta,
     };
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isWinner)
-            const Icon(Icons.emoji_events, color: Colors.amber, size: 20),
-          Text(
-            isMe ? '${entry.team.name} (tú)' : entry.team.name,
-            key: Key('podium-${entry.team.teamId}'),
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          Text('${entry.team.score} pts'),
-          const SizedBox(height: 4),
-          Container(
-            height: height,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(12),
+    // Entrada escalonada con rebote: 3.º, 2.º y por último el 1.º (el más exagerado).
+    final delay = Duration(
+      milliseconds: switch (rank) {
+        1 => 600,
+        2 => 300,
+        _ => 0,
+      },
+    );
+    return PopIn(
+      delay: delay,
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isWinner)
+              const Icon(Icons.emoji_events, color: Brand.neonYellow, size: 20),
+            Text(
+              isMe ? '${entry.team.name} (tú)' : entry.team.name,
+              key: Key('podium-${entry.team.teamId}'),
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            Text('${entry.team.score} pts'),
+            const SizedBox(height: 4),
+            Container(
+              height: height,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(12),
+                ),
+              ),
+              child: Text(
+                '$rank',
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  color: Brand.asphalt,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
-            child: Text(
-              '$rank',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                color: Colors.black87,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

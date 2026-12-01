@@ -46,15 +46,25 @@ Future<FakeTransport> _pump(
 }
 
 void main() {
-  const hostSession = Session(role: SessionRole.host, roomCode: 'SKP-1234', token: '11111111-1111-4111-8111-111111111111');
+  const hostSession = Session(
+    role: SessionRole.host,
+    roomCode: 'SKP-1234',
+    token: '11111111-1111-4111-8111-111111111111',
+  );
 
   Finder startButton() => find.ancestor(
     of: find.text('Iniciar partida'),
     matching: find.bySubtype<FilledButton>(),
   );
 
-  testWidgets('host: Iniciar solo se habilita con >=2 equipos y todos listos', (tester) async {
-    final t = await _pump(tester, const HostLobbyScreen(roomCode: 'SKP-1234'), hostSession);
+  testWidgets('host: Iniciar solo se habilita con >=2 equipos y todos listos', (
+    tester,
+  ) async {
+    final t = await _pump(
+      tester,
+      const HostLobbyScreen(roomCode: 'SKP-1234'),
+      hostSession,
+    );
     t.serverConnect();
     await tester.pump();
 
@@ -74,61 +84,90 @@ void main() {
     expect(tester.widget<FilledButton>(startButton()).onPressed, isNull);
   });
 
-  testWidgets('host: tocar Iniciar emite game:start y un error del ack sale como SnackBar', (tester) async {
-    final t = await _pump(tester, const HostLobbyScreen(roomCode: 'SKP-1234'), hostSession);
+  testWidgets(
+    'host: tocar Iniciar emite game:start y un error del ack sale como SnackBar',
+    (tester) async {
+      final t = await _pump(
+        tester,
+        const HostLobbyScreen(roomCode: 'SKP-1234'),
+        hostSession,
+      );
+      t.serverConnect();
+      await tester.pump();
+      t.serverEmit(
+        'room:state_host',
+        base('host')..['teams'] = [team(), team(id: 't2')],
+      );
+      await tester.pump();
+
+      t.acks['game:start'] = {
+        'ok': false,
+        'code': 'NOT_ENOUGH_TRACKS',
+        'message': 'Se necesitan al menos 3 canciones jugables',
+      };
+      await tester.tap(startButton());
+      await tester.pump();
+      await tester.pump();
+      expect(t.emitted.last.event, 'game:start');
+      expect(t.emitted.last.data, {'roomCode': 'SKP-1234'});
+      expect(
+        find.text('Se necesitan al menos 3 canciones jugables'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('host: fuera de LOBBY muestra la consola del Host', (
+    tester,
+  ) async {
+    final t = await _pump(
+      tester,
+      const HostLobbyScreen(roomCode: 'SKP-1234'),
+      hostSession,
+    );
     t.serverConnect();
     await tester.pump();
-    t.serverEmit('room:state_host', base('host')..['teams'] = [team(), team(id: 't2')]);
-    await tester.pump();
-
-    t.acks['game:start'] = {
-      'ok': false,
-      'code': 'NOT_ENOUGH_TRACKS',
-      'message': 'Se necesitan al menos 3 canciones jugables',
-    };
-    await tester.tap(startButton());
-    await tester.pump();
-    await tester.pump();
-    expect(t.emitted.last.event, 'game:start');
-    expect(t.emitted.last.data, {'roomCode': 'SKP-1234'});
-    expect(find.text('Se necesitan al menos 3 canciones jugables'), findsOneWidget);
-  });
-
-  testWidgets('host: fuera de LOBBY muestra la consola del Host', (tester) async {
-    final t = await _pump(tester, const HostLobbyScreen(roomCode: 'SKP-1234'), hostSession);
-    t.serverConnect();
-    await tester.pump();
-    t.serverEmit('room:state_host', base('host', status: 'HOST_GRADING', currentTurn: turn()));
+    t.serverEmit(
+      'room:state_host',
+      base('host', status: 'HOST_GRADING', currentTurn: turn()),
+    );
     await tester.pump();
     expect(find.text('Parcial'), findsOneWidget);
     expect(startButton(), findsNothing);
   });
 
-  testWidgets('equipo: muestra jugadores y alterna Listo con lobby:toggle_ready', (tester) async {
-    const session = Session(
-      role: SessionRole.team,
-      roomCode: 'SKP-1234',
-      token: '11111111-1111-4111-8111-111111111111',
-      teamId: 't2',
-    );
-    final t = await _pump(tester, const TeamLobbyScreen(roomCode: 'SKP-1234'), session);
-    t.serverConnect();
-    await tester.pump();
-    t.serverEmit(
-      'room:state_team',
-      base('team')
-        ..['myTeamId'] = 't2'
-        ..['teams'] = [team(), team(id: 't2', ready: false)],
-    );
-    await tester.pump();
-    expect(find.text('Ana'), findsOneWidget);
-    expect(find.text('Mix'), findsOneWidget);
-    expect(find.text('8 de 10 canciones válidas'), findsOneWidget);
-    expect(find.text('Estoy listo'), findsOneWidget);
+  testWidgets(
+    'equipo: muestra jugadores y alterna Listo con lobby:toggle_ready',
+    (tester) async {
+      const session = Session(
+        role: SessionRole.team,
+        roomCode: 'SKP-1234',
+        token: '11111111-1111-4111-8111-111111111111',
+        teamId: 't2',
+      );
+      final t = await _pump(
+        tester,
+        const TeamLobbyScreen(roomCode: 'SKP-1234'),
+        session,
+      );
+      t.serverConnect();
+      await tester.pump();
+      t.serverEmit(
+        'room:state_team',
+        base('team')
+          ..['myTeamId'] = 't2'
+          ..['teams'] = [team(), team(id: 't2', ready: false)],
+      );
+      await tester.pump();
+      expect(find.text('Ana'), findsOneWidget);
+      expect(find.text('Mix'), findsOneWidget);
+      expect(find.text('8 de 10 canciones válidas'), findsOneWidget);
+      expect(find.text('Estoy listo'), findsOneWidget);
 
-    await tester.tap(find.text('Estoy listo'));
-    await tester.pump();
-    expect(t.emitted.last.event, 'lobby:toggle_ready');
-    expect(t.emitted.last.data, {'roomCode': 'SKP-1234', 'isReady': true});
-  });
+      await tester.tap(find.text('Estoy listo'));
+      await tester.pump();
+      expect(t.emitted.last.event, 'lobby:toggle_ready');
+      expect(t.emitted.last.data, {'roomCode': 'SKP-1234', 'isReady': true});
+    },
+  );
 }

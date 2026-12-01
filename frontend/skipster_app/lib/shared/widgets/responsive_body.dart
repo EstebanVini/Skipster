@@ -17,10 +17,7 @@ class ResponsiveBody extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: children,
-        ),
+        child: ListView(padding: const EdgeInsets.all(16), children: children),
       ),
     );
   }

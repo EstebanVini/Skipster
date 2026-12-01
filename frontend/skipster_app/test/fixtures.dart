@@ -49,7 +49,11 @@ Map<String, Object?> turn({Object? track}) => {
   'track': track,
 };
 
-Map<String, Object?> base(String role, {String status = 'LOBBY', Object? currentTurn}) => {
+Map<String, Object?> base(
+  String role, {
+  String status = 'LOBBY',
+  Object? currentTurn,
+}) => {
   'role': role,
   'roomCode': 'SKP-1234',
   'status': status,
@@ -61,8 +65,4 @@ Map<String, Object?> base(String role, {String status = 'LOBBY', Object? current
   'currentTurn': currentTurn,
 };
 
-Map<String, Object?> track() => {
-  ...card(),
-  'sourcePlaylistOwner': 'Ana',
-};
-
+Map<String, Object?> track() => {...card(), 'sourcePlaylistOwner': 'Ana'};

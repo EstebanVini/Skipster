@@ -6,8 +6,10 @@ final class CreatedRoom {
   final String hostToken;
 
   factory CreatedRoom.fromJson(Object? json) => switch (json) {
-    {'roomCode': String roomCode, 'hostToken': String hostToken} =>
-      CreatedRoom(roomCode: roomCode, hostToken: hostToken),
+    {'roomCode': String roomCode, 'hostToken': String hostToken} => CreatedRoom(
+      roomCode: roomCode,
+      hostToken: hostToken,
+    ),
     _ => throw FormatException('Invalid created room', json),
   };
 }

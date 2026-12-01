@@ -36,10 +36,12 @@ final class Session {
     try {
       return switch (jsonDecode(raw)) {
         {
-          'role': String role,
-          'roomCode': String roomCode,
-          'token': String token,
-        } && final Map<String, dynamic> m when _uuid.hasMatch(token) =>
+                  'role': String role,
+                  'roomCode': String roomCode,
+                  'token': String token,
+                } &&
+                final Map<String, dynamic> m
+            when _uuid.hasMatch(token) =>
           Session(
             role: SessionRole.values.byName(role),
             roomCode: roomCode,

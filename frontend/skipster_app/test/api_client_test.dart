@@ -28,8 +28,10 @@ class _Adapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-ApiClient _client(int status, Object? body) =>
-    ApiClient(dio: Dio(BaseOptions(baseUrl: 'http://x'))..httpClientAdapter = _Adapter(status, body));
+ApiClient _client(int status, Object? body) => ApiClient(
+  dio: Dio(BaseOptions(baseUrl: 'http://x'))
+    ..httpClientAdapter = _Adapter(status, body),
+);
 
 void main() {
   test('createRoom parsea la respuesta', () async {
@@ -64,7 +66,9 @@ void main() {
   test('respuesta 200 malformada es BAD_RESPONSE', () async {
     await expectLater(
       _client(200, {'unexpected': true}).importPlaylist('u'),
-      throwsA(isA<AppException>().having((e) => e.code, 'code', 'BAD_RESPONSE')),
+      throwsA(
+        isA<AppException>().having((e) => e.code, 'code', 'BAD_RESPONSE'),
+      ),
     );
   });
 }
