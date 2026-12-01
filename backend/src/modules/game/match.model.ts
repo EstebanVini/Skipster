@@ -1,0 +1,55 @@
+import { randomInt, randomUUID } from "node:crypto";
+import { MongoServerError } from "mongodb";
+import { mongo } from "../../config/db.js";
+import type { Match, Settings } from "./contract.js";
+
+/** Partidas sin actividad durante este tiempo se borran solas (índice TTL). */
+const ABANDONED_AFTER_S = 24 * 3600;
+
+export const matches = () => mongo.db().collection<Match>("matches");
+
+export async function ensureMatchIndexes() {
+  await matches().createIndexes([
+    { key: { roomCode: 1 }, unique: true },
+    { key: { updatedAt: 1 }, expireAfterSeconds: ABANDONED_AFTER_S },
+    // Re-armado de timers al arrancar el servidor.
+    { key: { status: 1 } },
+  ]);
+}
+
+export async function findMatch(roomCode: string): Promise<Match | null> {
+  return matches().findOne({ roomCode }, { projection: { _id: 0 } });
+}
+
+export async function saveMatch(m: Match) {
+  await matches().replaceOne({ roomCode: m.roomCode }, m);
+}
+
+export async function createMatch(settings: Settings): Promise<Match> {
+  const now = new Date();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const match: Match = {
+      roomCode: `SKP-${randomInt(1000, 10000)}`,
+      hostSocketId: null,
+      hostToken: randomUUID(),
+      status: "LOBBY",
+      settings,
+      teams: [],
+      deck: { remaining: [], usedTrackIds: [] },
+      currentTurn: null,
+      winnerTeamIds: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      // insertOne agrega _id al objeto; se devuelve una copia sin él.
+      await matches().insertOne({ ...match });
+      return match;
+    } catch (err) {
+      if (err instanceof MongoServerError && err.code === 11000) continue; // roomCode repetido
+      throw err;
+    }
+  }
+  // ponytail: 9000 códigos posibles; ampliar a 5-6 dígitos si hay muchas salas simultáneas.
+  throw new Error("No se pudo generar un código de sala único");
+}

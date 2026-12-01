@@ -1,6 +1,9 @@
 # Skipster — Plan de Desarrollo del Backend
 
-> Stack: Node 22 + TypeScript (`strict`) + Fastify + Socket.IO + Prisma (PostgreSQL 16) + Mongoose (MongoDB 7) + ioredis (Redis 7) + Zod.
+> Stack: Node ≥20.12 + TypeScript (`strict`) + Fastify + Socket.IO + Prisma (PostgreSQL 16) + driver `mongodb` (MongoDB 7) + ioredis (Redis 7) + Zod.
+>
+> **Estado:** Fases 0, 1, 2 y 5 (parte backend) implementadas y probadas: 26 tests unitarios + 6 de integración, imagen de producción verificada (`docker-compose.prod.yml`), pentest local sin hallazgos críticos/altos. Pendiente: servir el build real de Flutter (montar `frontend/build/web` y definir `STATIC_DIR`).
+> Desviaciones respecto a este plan, a propósito: driver `mongodb` en lugar de Mongoose (el motor ya valida; Mongoose no aportaba nada); rate limit propio en Redis (`middlewares/rateLimit.ts`) en lugar de `@fastify/rate-limit`, para contar solo importaciones que llegan al Worker; timers dentro de `socket.ts`; evento extra `host:kick_team`; `winnerTeamIds[]` para empates; todos los eventos responden por ack; cupo global por proveedor (iTunes 18/min, Deezer 20/5 s). Ver `src/modules/game/contract.ts`.
 > Referencias: [maestro](../prompt_maestro_de_contexto_skipster.md) · [plan general](../plan_general.md).
 > Cada tarea indica **agente que construye**, **agentes que revisan**, **skills**, **archivos** y **cuándo está hecha**. Al cerrar cada fase aplica el gate de §5 del plan general.
 
@@ -41,7 +44,7 @@ Sin carpetas vacías "para después": cada archivo aparece cuando una tarea lo n
 - **Agente:** `typescript-pro` · **Revisión:** `code-reviewer`
 - **Skills:** `ponytail`
 - **Archivos:** `backend/package.json`, `backend/tsconfig.json`
-- **Detalle:** `"type": "module"`, `strict: true`, `noUncheckedIndexedAccess`. Scripts: `dev` (`tsx watch src/server.ts`), `build` (`tsc`), `test` (`tsx --test test/**/*.test.ts`). Dependencias: `fastify`, `@fastify/cors`, `@fastify/rate-limit`, `socket.io`, `@prisma/client`, `mongoose`, `ioredis`, `zod`. Dev: `typescript`, `tsx`, `prisma`, `@types/node`, `socket.io-client` (para tests de integración).
+- **Detalle:** `"type": "module"`, `strict: true`, `noUncheckedIndexedAccess`. Scripts: `dev` (`tsx watch src/server.ts`), `build` (`tsc`), `test` (`tsx --test test/**/*.test.ts`). Dependencias: `fastify`, `@fastify/cors`, `socket.io`, `@prisma/client`, `mongodb`, `ioredis`, `zod`. Dev: `typescript`, `tsx`, `prisma`, `@types/node`, `socket.io-client` (para tests de integración).
 
 ### B0.3 Variables de entorno validadas
 - **Agente:** `typescript-pro` · **Revisión:** `security-auditor`

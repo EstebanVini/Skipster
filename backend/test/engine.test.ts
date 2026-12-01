@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { apply, isSlotCorrect } from "../src/modules/game/engine.js";
+import { lobby, must, started, track } from "./helpers.js";
+
+const card = (y: number) => ({ ...track(String(y), y) });
+
+test("isSlotCorrect: bordes ±∞ e igualdad con cartas adyacentes", () => {
+  const tl = [card(1990), card(2000)];
+  assert.equal(isSlotCorrect(tl, 0, 1800), true); // antes de la primera
+  assert.equal(isSlotCorrect(tl, 0, 1995), false);
+  assert.equal(isSlotCorrect(tl, 1, 1995), true); // entre
+  assert.equal(isSlotCorrect(tl, 2, 2024), true); // después de la última
+  assert.equal(isSlotCorrect(tl, 2, 1999), false);
+  // Mismo año que la carta adyacente: ambos lados valen.
+  assert.equal(isSlotCorrect(tl, 0, 1990), true);
+  assert.equal(isSlotCorrect(tl, 1, 1990), true);
+  assert.equal(isSlotCorrect(tl, 1, 2000), true);
+  assert.equal(isSlotCorrect(tl, 2, 2000), true);
+  assert.equal(isSlotCorrect(tl, 3, 2000), false); // fuera de rango
+  assert.equal(isSlotCorrect([], 0, 1500), true);
+});
+
+test("lobby: no inicia sin 2 equipos listos, nombres únicos, ready exige playlist", () => {
+  let m = lobby();
+  m = must(m, { type: "JOIN_TEAM", teamId: "A", name: "Rojo", reconnectToken: "t", socketId: null });
+  const dup = apply(m, { type: "JOIN_TEAM", teamId: "B", name: "rojo", reconnectToken: "t2", socketId: null }, new Date());
+  assert.equal(dup.ok || dup.code, "NAME_TAKEN");
+  const noPl = apply(m, { type: "TOGGLE_READY", teamId: "A", isReady: true }, new Date());
+  assert.equal(noPl.ok || noPl.code, "NO_PLAYLISTS");
+  const start = apply(m, { type: "START", deck: [track("x", 2000)] }, new Date());
+  assert.equal(start.ok || start.code, "NOT_ENOUGH_TEAMS");
+});
+
+test("KICK_TEAM solo en LOBBY; settings rechaza initialCards >= targetTimelineLength", async () => {
+  let m = lobby();
+  m = must(m, { type: "JOIN_TEAM", teamId: "A", name: "Rojo", reconnectToken: "t", socketId: "s" });
+  assert.equal(must(m, { type: "KICK_TEAM", teamId: "A" }).teams.length, 0);
+  const inGame = apply(started([], track("song", 1995)), { type: "KICK_TEAM", teamId: "A" }, new Date());
+  assert.equal(inGame.ok || inGame.code, "INVALID_STATE");
+  const { settingsSchema } = await import("../src/modules/game/contract.js");
+  assert.equal(settingsSchema.safeParse({ initialCards: 3, targetTimelineLength: 2 }).success, false);
+  assert.equal(settingsSchema.safeParse({ initialCards: 1, targetTimelineLength: 2 }).success, true);
+});
+
+test("START reparte carta inicial y abre turno 1 del primer equipo", () => {
+  const m = started([], track("song", 1995));
+  assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
+  assert.deepEqual(m.teams.map((t) => t.timeline.map((c) => c.releaseYear)), [[2000], [1990]]);
+  assert.equal(m.currentTurn?.activeTeamIndex, 0);
+  assert.equal(m.currentTurn?.track?.spotifyId, "song");
+  assert.deepEqual(m.deck.usedTrackIds, ["initA", "initB", "song"]);
+});
+
+test("turno completo: acierto + Sí → bono aprobado mantiene carta y suma", () => {
+  let m = started([track("next", 1980)], track("song", 1995));
+  m = must(m, { type: "EMBED_CLOSED" }, new Date(1_000));
+  assert.equal(m.status, "TURN_GUESSING_TIMER");
+  assert.equal(m.currentTurn?.timerEndsAt?.getTime(), 31_000);
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  assert.equal(m.status, "HOST_GRADING");
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
+  assert.equal(m.status, "BONUS_DECISION");
+  assert.equal(m.teams[0]!.score, 100);
+  assert.deepEqual(m.teams[0]!.timeline.map((c) => c.releaseYear), [1995, 2000]);
+  m = must(m, { type: "BONUS_DECISION", teamId: "A", attempt: true });
+  m = must(m, { type: "GRADE_BONUS", approved: false });
+  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.teams[0]!.score, 75); // 100 - 25
+  assert.equal(m.teams[0]!.timeline.length, 2); // el bono fallido no quita la carta
+  m = must(m, { type: "NEXT_TURN" });
+  assert.equal(m.currentTurn?.activeTeamIndex, 1);
+  assert.equal(m.currentTurn?.turnNumber, 2);
+  assert.equal(m.currentTurn?.track?.spotifyId, "next");
+});
+
+test("puntuación: Parcial +50 sin bono, No +25, colocación incorrecta 0 y descarta", () => {
+  for (const [grade, pts] of [["PARTIAL", 50], ["NO", 25]] as const) {
+    let m = started([], track("song", 2010));
+    m = must(m, { type: "EMBED_CLOSED" });
+    m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 });
+    m = must(m, { type: "GRADE_TURN", grade });
+    assert.equal(m.status, "TURN_SUMMARY");
+    assert.equal(m.teams[0]!.score, pts);
+    assert.equal(m.teams[0]!.timeline.length, 2);
+  }
+  let m = started([], track("song", 2010));
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 }); // 2010 antes de 2000: incorrecto
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
+  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.currentTurn?.timelineCorrect, false);
+  assert.equal(m.teams[0]!.score, 0);
+  assert.equal(m.teams[0]!.timeline.length, 1);
+});
+
+test("bonusOnPartial habilita el bono con Parcial", () => {
+  let m = started([], track("song", 2010), { bonusOnPartial: true });
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 });
+  m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
+  assert.equal(m.status, "BONUS_DECISION");
+});
+
+test("skip: resta puntos, cambia canción, máximo 1 por turno, solo el equipo activo", () => {
+  let m = started([track("b", 1970), track("a", 1960)], track("song", 1995));
+  const other = apply(m, { type: "USE_SKIP", teamId: "B" }, new Date());
+  assert.equal(other.ok || other.code, "NOT_YOUR_TURN");
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "USE_SKIP", teamId: "A" });
+  assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
+  assert.equal(m.currentTurn?.timerEndsAt, null);
+  assert.equal(m.currentTurn?.track?.spotifyId, "a");
+  assert.equal(m.teams[0]!.score, -25);
+  const again = apply(m, { type: "USE_SKIP", teamId: "A" }, new Date());
+  assert.equal(again.ok || again.code, "SKIP_USED");
+});
+
+test("skip con mazo vacío falla sin cobrar", () => {
+  const m = started([], track("song", 1995));
+  const r = apply(m, { type: "USE_SKIP", teamId: "A" }, new Date());
+  assert.equal(r.ok || r.code, "DECK_EMPTY");
+});
+
+test("timer: expiración prematura se ignora; al vencer pasa a HOST_GRADING sin slot (incorrecto)", () => {
+  let m = started([], track("song", 1995));
+  m = must(m, { type: "EMBED_CLOSED" }, new Date(0));
+  const early = apply(m, { type: "TIMER_EXPIRED" }, new Date(10_000));
+  assert.equal(early.ok || early.code, "TIMER_NOT_EXPIRED");
+  m = must(m, { type: "TIMER_EXPIRED" }, new Date(30_000));
+  assert.equal(m.status, "HOST_GRADING");
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
+  assert.equal(m.currentTurn?.timelineCorrect, false);
+  assert.equal(m.teams[0]!.score, 0);
+});
+
+test("acciones fuera de estado son rechazadas sin mutar", () => {
+  const m = started([], track("song", 1995));
+  for (const a of [{ type: "NEXT_TURN" }, { type: "GRADE_TURN", grade: "YES" }, { type: "GRADE_BONUS", approved: true }] as const) {
+    const r = apply(m, a, new Date());
+    assert.equal(r.ok || r.code, "INVALID_STATE");
+  }
+  assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
+});
+
+test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaje", () => {
+  let m = started([track("x", 1950)], track("song", 1995), { targetTimelineLength: 2 });
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "NEXT_TURN" });
+  assert.equal(m.status, "GAME_OVER");
+  assert.deepEqual(m.winnerTeamIds, ["A"]);
+
+  let n = started([], track("song", 1995));
+  n = must(n, { type: "EMBED_CLOSED" });
+  n = must(n, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  n = must(n, { type: "GRADE_TURN", grade: "NO" });
+  n = must(n, { type: "NEXT_TURN" });
+  assert.equal(n.status, "GAME_OVER");
+  assert.deepEqual(n.winnerTeamIds, ["A"]);
+});
+
+test("mazo agotado con empate → varios ganadores", () => {
+  let m = started([], track("song", 1995));
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 }); // 1995 después de 2000: incorrecto, 0 pts
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m = must(m, { type: "NEXT_TURN" });
+  assert.equal(m.status, "GAME_OVER");
+  assert.deepEqual(m.winnerTeamIds, ["A", "B"]);
+});
+
+test("apply no muta el estado de entrada", () => {
+  const m = started([], track("song", 1995));
+  const snapshot = structuredClone(m);
+  must(m, { type: "EMBED_CLOSED" });
+  assert.deepEqual(m, snapshot);
+});

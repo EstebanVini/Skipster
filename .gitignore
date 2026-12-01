@@ -1,1 +1,8 @@
 .env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+.dart_tool/
+coverage/

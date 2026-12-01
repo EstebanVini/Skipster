@@ -1,0 +1,46 @@
+# Producción (servidor personal):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Requiere en .env: POSTGRES_PASSWORD, MONGO_PASSWORD, MONGO_APP_PASSWORD, REDIS_PASSWORD,
+#                   SPOTIFY_WORKER_SECRET y PUBLIC_URL (origen público del frontend).
+services:
+  # Las bases no se exponen al host: solo el backend las ve por la red interna.
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+  mongo:
+    ports: !reset []
+    restart: unless-stopped
+  redis:
+    ports: !reset []
+    restart: unless-stopped
+
+  migrate:
+    build: { context: ./backend, target: build }
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://skipster:${POSTGRES_PASSWORD}@postgres:5432/skipster
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  backend:
+    build: { context: ./backend }
+    restart: unless-stopped
+    # Por defecto solo en localhost: publícalo con un reverse proxy (nginx/Caddy/Cloudflare Tunnel).
+    ports: ["${BACKEND_BIND:-127.0.0.1}:3001:3001"]
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      CORS_ORIGIN: ${PUBLIC_URL:?define PUBLIC_URL en .env}
+      DATABASE_URL: postgresql://skipster:${POSTGRES_PASSWORD}@postgres:5432/skipster
+      MONGODB_URI: mongodb://skipster_app:${MONGO_APP_PASSWORD}@mongo:27017/skipster
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      SPOTIFY_WORKER_URL: ${SPOTIFY_WORKER_URL:-https://spotify-playlist-worker.esteban-viniegra.workers.dev}
+      SPOTIFY_WORKER_SECRET: ${SPOTIFY_WORKER_SECRET:?define SPOTIFY_WORKER_SECRET en .env}
+      # IP/CIDR del reverse proxy (nunca "true"); vacío si no hay proxy.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      # Con el build de Flutter: agrega el volumen ./frontend/build/web:/app/public:ro y STATIC_DIR=/app/public.
+      STATIC_DIR: ${STATIC_DIR:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
