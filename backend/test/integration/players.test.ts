@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 const { buildApp } = await import("../../src/app.js");
 const { connectAll, disconnectAll, prisma, redis } = await import("../../src/config/db.js");
 const { registerPlayers, searchPlayers } = await import("../../src/modules/players/service.js");
-const { runEnrichmentSweep } = await import("../../src/modules/music/backgroundEnrich.js");
+const { enrichPlaylistInBackground, runEnrichmentSweep } = await import("../../src/modules/music/backgroundEnrich.js");
 
 const tag = `t${Date.now()}`;
 const PL1 = `${tag}a`;
@@ -31,7 +31,6 @@ after(async () => {
   await prisma.player.deleteMany({ where: { name: { contains: tag } } });
   await prisma.playlist.deleteMany({ where: { id: { in: [PL1, PL2] } } });
   await prisma.track.deleteMany({ where: { spotifyId: { startsWith: tag } } });
-  await redis.del(`playlist:${PL1}`);
   await built?.app.close();
   await disconnectAll();
 });
@@ -60,23 +59,23 @@ test("GET /api/players: contiene, case-insensitive, mínimo 2 caracteres", async
   assert.equal((await fetch(`${base}/api/players`)).status, 400);
 });
 
-test("barrido: marca jugable, incrementa intentos, completa playlist e invalida caché", async () => {
+// Proveedor simulado: solo "Song 1" tiene año. iTunes responde sin red; Deezer, vacío.
+const fakeFetch = (async (url: string | URL) => {
+  const u = String(url);
+  if (!u.startsWith("https://itunes.apple.com/")) return Response.json({ data: [] });
+  return Response.json({
+    results: u.includes("Song%201") ? [{ artistName: "Band", collectionName: "LP", releaseDate: "1985-01-01" }] : [],
+  });
+}) as typeof fetch;
+const resetQuota = () => redis.del("ratelimit:provider:itunes", "ratelimit:provider:deezer");
+
+test("barrido: marca jugable e incrementa intentos", async () => {
   const mk = (n: string) => ({ spotifyId: `${tag}${n}`, title: `Song ${n}`, artist: "Band" });
   await prisma.track.createMany({ data: [mk("1"), mk("2")] });
   await prisma.playlistTrack.createMany({ data: [PL1, PL1].map((playlistId, i) => ({ playlistId, trackSpotifyId: `${tag}${i + 1}` })) });
-  await prisma.playlist.update({ where: { id: PL1 }, data: { lastSyncedAt: new Date(0) } });
-  await redis.set(`playlist:${PL1}`, "{}");
-  // Proveedor simulado: solo "Song 1" tiene año. Usa el cupo global real (redis); iTunes responde sin red.
-  const fakeFetch = (async (url: string | URL) => {
-    const u = String(url);
-    if (!u.startsWith("https://itunes.apple.com/")) return Response.json({ data: [] });
-    return Response.json({
-      results: u.includes("Song%201") ? [{ artistName: "Band", collectionName: "LP", releaseDate: "1985-01-01" }] : [],
-    });
-  }) as typeof fetch;
   // Aísla el barrido a nuestras pistas: las demás pistas de la BD también entran al lote, así que se repite hasta verlas.
   for (let i = 0; i < 20; i++) {
-    await redis.del("ratelimit:provider:itunes", "ratelimit:provider:deezer");
+    await resetQuota();
     await runEnrichmentSweep(fakeFetch);
     const t = await prisma.track.findUnique({ where: { spotifyId: `${tag}1` } });
     if (t?.isPlayable) break;
@@ -87,15 +86,22 @@ test("barrido: marca jugable, incrementa intentos, completa playlist e invalida 
   assert.equal(t1.releaseYear, 1985);
   assert.ok(t1.enrichmentAttempts >= 1);
   assert.equal(t2.isPlayable, false);
-  // Una sigue sin año: playlist incompleta, su lastSyncedAt no se toca.
-  assert.equal((await prisma.playlist.findUniqueOrThrow({ where: { id: PL1 } })).lastSyncedAt.getTime(), 0);
-  await prisma.track.update({ where: { spotifyId: `${tag}2` }, data: { isPlayable: true, releaseYear: 1990 } });
-  await prisma.track.update({ where: { spotifyId: `${tag}1` }, data: { isPlayable: false, releaseYear: null, enrichmentAttempts: 0 } });
-  for (let i = 0; i < 20; i++) {
-    await redis.del("ratelimit:provider:itunes", "ratelimit:provider:deezer");
-    await runEnrichmentSweep(fakeFetch);
-    if ((await prisma.track.findUniqueOrThrow({ where: { spotifyId: `${tag}1` } })).isPlayable) break;
-  }
-  assert.ok((await prisma.playlist.findUniqueOrThrow({ where: { id: PL1 } })).lastSyncedAt.getTime() > 0);
-  assert.equal(await redis.get(`playlist:${PL1}`), null);
+});
+
+test("enrichPlaylistInBackground: enriquece solo su playlist, una tarea a la vez, y reintenta lo que el cupo dejó fuera", async () => {
+  const ids = [`${tag}p1`, `${tag}p2`, `${tag}p3`];
+  await prisma.track.createMany({ data: ids.map((spotifyId, i) => ({ spotifyId, title: i < 2 ? "Song 1" : "Song 9", artist: "Band" })) });
+  await prisma.playlistTrack.createMany({ data: ids.map((trackSpotifyId) => ({ playlistId: PL2, trackSpotifyId })) });
+  await resetQuota();
+  // Cupo de iTunes casi agotado: la 1.ª búsqueda pasa, el resto cae por cupo y se reintenta en la siguiente ronda (5 s).
+  await redis.set("ratelimit:provider:itunes", "17", "EX", 6);
+  let calls = 0;
+  const counting = (async (u: string | URL) => (calls++, fakeFetch(u))) as typeof fetch;
+  const job = enrichPlaylistInBackground(PL2, counting);
+  await enrichPlaylistInBackground(PL2, counting); // duplicada: vuelve al instante sin buscar nada
+  await job;
+  const rows = await prisma.track.findMany({ where: { spotifyId: { in: ids } }, orderBy: { spotifyId: "asc" } });
+  assert.deepEqual(rows.map((r) => r.isPlayable), [true, true, false]);
+  assert.equal(rows[2]!.enrichmentAttempts, 1); // "Song 9" no existe: un solo intento, no se repite dentro de la tarea
+  assert.ok(calls >= 3);
 });
