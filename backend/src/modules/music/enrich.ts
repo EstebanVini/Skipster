@@ -131,7 +131,9 @@ export async function lookupMetadata(
   const artist = mainArtist(rawArtist);
   let transient = false;
   for (const [name, provider] of [["itunes", fromItunes], ["deezer", fromDeezer]] as const) {
-    if (!(await allow(name))) {
+    // Si el cupo (Redis) no responde, se salta el proveedor como transitorio: un fallo nuestro no gasta intentos de la canción.
+    const allowed = await allow(name).catch((err: unknown) => (console.error(`[enrich] cupo de ${name} no disponible`, err), false));
+    if (!allowed) {
       transient = true;
       continue;
     }

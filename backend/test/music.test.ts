@@ -150,3 +150,12 @@ test("fetchPlaylist: mapea errores del Worker y rechaza IDs inválidos sin llama
   const never = (async () => assert.fail("no debe llamar")) as typeof fetch;
   await assert.rejects(fetchPlaylist("abc&id=evil", cfg, never), { code: "INVALID_PLAYLIST" });
 });
+
+test("cupo (Redis) caído → se saltan los proveedores como transient, sin lanzar", async () => {
+  const empty = fakeFetch({});
+  const r = await lookupMetadata("Song", "Artist", empty.fn, async () => {
+    throw new Error("Connection is closed");
+  });
+  assert.equal(r.transient, true);
+  assert.equal(empty.calls.length, 0);
+});

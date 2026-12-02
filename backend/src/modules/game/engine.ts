@@ -248,13 +248,13 @@ export function apply(match: Match, action: Action, now: Date): Result {
       if (!m.teams.every((t) => t.isReady)) return fail("TEAMS_NOT_READY", "Todos los equipos deben estar listos");
       const needed = m.teams.length * m.settings.initialCards + 1;
       if (action.deck.length < needed) {
-        return fail("NOT_ENOUGH_TRACKS", `Se necesitan al menos ${needed} canciones jugables`);
+        return fail("NOT_ENOUGH_TRACKS", `Se necesitan al menos ${needed} canciones jugables (si acaban de importar playlists, espera unos segundos: se siguen procesando)`);
       }
       m.deck = { remaining: [...action.deck], usedTrackIds: [] };
       // Cada equipo necesita sus cartas iniciales y al menos una canción para jugar según deckMode.
       const perTeam = m.settings.initialCards + 1;
       if (m.teams.some((t) => action.deck.filter((d) => usableFor(m, d, t.teamId)).length < perTeam)) {
-        return fail("NOT_ENOUGH_TRACKS", `Cada equipo necesita al menos ${perTeam} canciones jugables`);
+        return fail("NOT_ENOUGH_TRACKS", `Cada equipo necesita al menos ${perTeam} canciones jugables (si acaban de importar playlists, espera unos segundos: se siguen procesando)`);
       }
       for (const [idx, t] of m.teams.entries()) {
         t.score = 0;
