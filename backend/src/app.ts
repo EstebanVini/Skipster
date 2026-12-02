@@ -9,7 +9,24 @@ import { env } from "./config/env.js";
 import { registerErrorHandler } from "./middlewares/errors.js";
 import { createGameServer } from "./modules/game/socket.js";
 import { musicRoutes } from "./modules/music/routes.js";
+import { playerRoutes } from "./modules/players/routes.js";
 import { roomRoutes } from "./modules/rooms/routes.js";
+
+// CSP del build de Flutter Web (CanvasKit local): 'wasm-unsafe-eval' para el WASM, fonts.gstatic.com para la
+// fuente de respaldo de Roboto, y open.spotify.com solo como iframe del reproductor.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https: data: blob:",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "connect-src 'self' ws: wss: https://fonts.gstatic.com https://*.dzcdn.net https://*.mzstatic.com",
+  "worker-src 'self' blob:",
+  "frame-src https://open.spotify.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 export async function buildApp() {
   // Detrás de nginx/Cloudflare, TRUST_PROXY hace que req.ip sea la del cliente (si no, el rate limit ve una sola IP).
@@ -24,15 +41,22 @@ export async function buildApp() {
   });
   await app.register(musicRoutes);
   await app.register(roomRoutes);
+  await app.register(playerRoutes);
 
   if (env.STATIC_DIR) {
     const root = resolve(env.STATIC_DIR);
     if (!existsSync(resolve(root, "index.html"))) throw new Error(`STATIC_DIR sin index.html: ${root}`);
     await app.register(fastifyStatic, { root, wildcard: false });
+    app.addHook("onSend", async (_req, reply) => {
+      reply.header("Content-Security-Policy", CSP);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    });
     // SPA: rutas de go_router (/host/..., /join/...) devuelven index.html; /api y /socket.io siguen dando 404 JSON.
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/socket.io")) {
-        return reply.sendFile("index.html");
+      const path = req.url.split("?")[0] ?? "";
+      if (req.method === "GET" && !path.startsWith("/api/") && !path.startsWith("/socket.io") && !/\.[a-z0-9]+$/i.test(path)) {
+        return reply.code(200).sendFile("index.html");
       }
       return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Ruta no encontrada" } });
     });

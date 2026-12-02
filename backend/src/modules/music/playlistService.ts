@@ -2,6 +2,7 @@ import { prisma, redis } from "../../config/db.js";
 import { env } from "../../config/env.js";
 import { assertRateLimit, hitLimit } from "../../middlewares/rateLimit.js";
 import { lookupMetadata, mapLimit, type Metadata, type Provider } from "./enrich.js";
+import { registerPlayers } from "../players/service.js";
 import { fetchPlaylist } from "./workerClient.js";
 
 export interface PlaylistSummary {
@@ -28,7 +29,7 @@ async function summarize(id: string): Promise<PlaylistSummary | null> {
  * iTunes ~20 req/min por IP; Deezer 50 req/5 s (cada búsqueda en Deezer son 2 requests).
  */
 const PROVIDER_QUOTA: Record<Provider, [max: number, windowSec: number]> = { itunes: [18, 60], deezer: [20, 5] };
-const allowProvider = async (p: Provider) => !(await hitLimit(redis, `ratelimit:provider:${p}`, ...PROVIDER_QUOTA[p]));
+export const allowProvider = async (p: Provider) => !(await hitLimit(redis, `ratelimit:provider:${p}`, ...PROVIDER_QUOTA[p]));
 
 async function enrichCached(spotifyId: string, title: string, artist: string): Promise<{ meta: Metadata; transient: boolean }> {
   const key = `track:enrich:${spotifyId}`;
@@ -42,6 +43,17 @@ async function enrichCached(spotifyId: string, title: string, artist: string): P
 
 /** Caché por niveles: Redis → PostgreSQL (<24 h) → Worker + enriquecimiento. */
 export async function importPlaylist(id: string, clientIp: string): Promise<PlaylistSummary> {
+  const summary = await importPlaylistCached(id, clientIp);
+  // Registrar al dueño también si vino de caché: la playlist pudo importarse antes de existir el jugador.
+  if (summary.owner) {
+    await registerPlayers([{ name: summary.owner, playlistIds: [id] }]).catch((err: unknown) =>
+      console.error(`[players] no se pudo registrar al dueño de ${id}`, err),
+    );
+  }
+  return summary;
+}
+
+async function importPlaylistCached(id: string, clientIp: string): Promise<PlaylistSummary> {
   const cacheKey = `playlist:${id}`;
   const cached = await redis.get(cacheKey);
   if (cached) return JSON.parse(cached) as PlaylistSummary;

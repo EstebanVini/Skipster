@@ -1,0 +1,321 @@
+// E2E con 3 navegadores (host + 2 equipos) contra http://localhost:3001 sirviendo el build web (STATIC_DIR).
+// Requiere: npm i --no-save playwright-core; Chrome en /usr/bin/google-chrome.
+// Uso: node three-browsers.mjs [A|B|C|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa.
+import { chromium } from 'playwright-core';
+const URL='http://localhost:3001';
+const PL=['https://open.spotify.com/playlist/2DGRjcP9vMJMxFyAlinMqZ?si=e40e3410170941ae','https://open.spotify.com/playlist/52usssg0jAup1UqEPdYc8J?si=34bfaee073984ae9'];
+const ONLY=(process.argv[2]||'all').toUpperCase();
+const run=k=>ONLY==='ALL'||ONLY===k;
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const errs=[];
+async function open(url,tag,w=430){
+  const ctx=await b.newContext({viewport:{width:w,height:900}});
+  const p=await ctx.newPage(); p.tag=tag;
+  p.on('console',m=>{if(m.type()==='error')errs.push(tag+': '+m.text())});
+  p.on('pageerror',e=>errs.push(tag+' PAGEERR: '+e.message));
+  await p.goto(url);
+  await p.waitForSelector('flt-semantics-placeholder',{state:'attached',timeout:30000});
+  for(let i=0;i<10;i++){ await p.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await p.waitForTimeout(700); if(await p.locator('flt-semantics').count()>0) break; }
+  await p.waitForTimeout(800); return p;
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const bodyOf=async p=>p.locator('body').ariaSnapshot().catch(()=>'');
+const snap=async(p,n)=>{await p.screenshot({path:'shot-'+n+'.png'});};
+const vis=async(p,role,name)=>p.getByRole(role,{name}).first().isVisible().catch(()=>false);
+const results=[]; const check=(name,ok)=>{results.push((ok?'PASS ':'FAIL ')+name);};
+const log=[];
+const scoreOf=(body,name)=>{const m=body.match(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[^\\n]*?(-?\\d+) pts'));return m?+m[1]:null;};
+
+async function createRoom(host){ // CREAR PARTIDA directo (sin ajustes en Home)
+  await host.getByRole('button',{name:'CREAR PARTIDA'}).click(); await sleep(3000);
+  return host.url().split('/').pop();
+}
+// Pulsa Menos/Más de la fila "<label> <valor>" (localizada por geometría: el orden del DOM semántico no es fiable).
+async function step(host,label,btn,times){
+  for(let i=0;i<times;i++){
+    const val=await host.getByText(new RegExp('^'+label+' \\d+$')).first().boundingBox();
+    const bs=await host.getByRole('button',{name:new RegExp('^'+btn)}).all();
+    let best=null,bd=1e9;
+    for(const x of bs){const bb=await x.boundingBox(); if(!bb||!val)continue;
+      const dy=Math.abs(bb.y+bb.height/2-(val.y+val.height/2)); const dx=btn==='Menos'?val.x-bb.x:bb.x-val.x;
+      if(dy<bd&&dx>-5){bd=dy;best=x;}}
+    await best.click(); await sleep(350);
+  }
+}
+const chip=(host,name)=>host.getByRole('checkbox',{name,exact:true});
+async function setupSettings(host,{trivia=false,cards=3,secs=10}){
+  if(trivia){await chip(host,'Trivia').click();await sleep(500);}
+  await chip(host,'Solo cartas').click();await sleep(500);
+  await step(host,'Objetivo de cartas','Menos',10-cards);
+  await step(host,'Segundos por turno','Menos',(30-secs)/5);
+  await sleep(800);
+}
+async function joinTeam(code,name,tag){
+  const t=await open(URL+'/join/'+code,tag);
+  const tb=t.getByRole('textbox',{name:/Nombre del equipo/});
+  let pre=''; for(let i=0;i<20&&!pre;i++){pre=await tb.inputValue().catch(()=>''); if(!pre) await sleep(400);}
+  if(name){await tb.fill(name);}
+  await t.getByRole('button',{name:'Unirme'}).click(); await sleep(2500); t.pre=pre; return t;
+}
+// La lista semántica de Flutter solo contiene lo cercano al viewport: se hace scroll hasta que el botón exista.
+async function reveal(p,role,name){
+  const l=p.getByRole(role,{name}).first();
+  for(let i=0;i<12&&!(await l.isVisible().catch(()=>false));i++){await p.mouse.move(215,450);await p.mouse.wheel(0,500);await sleep(400);}
+  return l;
+}
+async function importPlaylist(t,url){
+  // Flutter web: sin foco previo el texto a veces no llega al campo; se reintenta hasta ver la tarjeta del jugador.
+  for(let k=0;k<4;k++){
+    const tb=t.getByRole('textbox',{name:/Link de la playlist del nuevo jugador/});
+    await tb.click(); await tb.fill(url); await sleep(600); await t.keyboard.press('Enter');
+    const ok=await t.getByRole('group',{name:/\d+ canciones/}).first().waitFor({timeout:15000}).then(()=>true).catch(()=>false);
+    if(ok){ await sleep(1500); return; }
+  }
+  throw new Error('importPlaylist: no se creó el jugador tras 4 intentos');
+}
+
+try{
+// ---- Escenario A: Home, lobby del host, nombres precargados, playlists sin "válidas", buscador ----
+if(run('A')){
+  const h=await open(URL+'/','hostA');
+  const home=await bodyOf(h);
+  check('A1 home sin "Ordena las canciones en tu línea del tiempo"', !/Ordena las canciones/.test(home));
+  check('A1 home sin ajustes (CREAR PARTIDA directo)', !/Ajustes de la partida/.test(home) && /CREAR PARTIDA/.test(home));
+  const code=await createRoom(h);
+  check('A1 crear partida lleva al lobby del host', /^SKP-\d{4}$/.test(code));
+  let lob=await bodyOf(h);
+  check('A2 lobby host muestra ajustes (modo, victoria, objetivos, segundos)', /Condición de victoria/.test(lob)&&/Objetivo de puntos 1000/.test(lob)&&/Objetivo de cartas 10/.test(lob)&&/Segundos por turno 30/.test(lob));
+  await chip(h,'Solo puntos').click(); await sleep(600); await step(h,'Objetivo de puntos','Menos',1); await sleep(500);
+  lob=await bodyOf(h);
+  check('A2 "Solo puntos": objetivo de puntos baja a 950 y se oculta el de cartas', /Objetivo de puntos 950/.test(lob)&&!/Objetivo de cartas/.test(lob));
+  await chip(h,'Solo cartas').click(); await sleep(600);
+  lob=await bodyOf(h);
+  check('A2 "Solo cartas": se oculta el objetivo de puntos', !/Objetivo de puntos/.test(lob)&&/Objetivo de cartas 10/.test(lob));
+  await step(h,'Objetivo de cartas','Menos',3); await sleep(500);
+  check('A2 objetivo de cartas editable (7)', /Objetivo de cartas 7/.test(await bodyOf(h)));
+  await chip(h,'Trivia').click(); await sleep(600);
+  check('A2 modo Trivia seleccionable', /Trivia: sin turnos fijos/.test(await bodyOf(h)));
+  await chip(h,'Clásico').click(); await sleep(500);
+
+  const t0=await joinTeam(code,null,'teamA0');
+  check('A3 equipo 1 se une con "Equipo 1" precargado sin escribir', t0.pre==='Equipo 1' && /Equipo 1/.test(await bodyOf(t0)));
+  const t1=await joinTeam(code,'Skate Crew','teamA1');
+  check('A3 equipo 2 ve "Equipo 2" precargado y lo edita (pre='+JSON.stringify(t1.pre)+')', t1.pre==='Equipo 2' && /Skate Crew/.test(await bodyOf(t1)));
+  check('A3 host ve ambos nombres', /Equipo 1/.test(await bodyOf(h))&&/Skate Crew/.test(await bodyOf(h)));
+
+  await importPlaylist(t0,PL[0]);
+  const tl=await bodyOf(t0);
+  check('A4 al importar playlist no hay texto de válidas/inválidas', /canciones/.test(tl)&&!/válidas|inválidas|invalidas/i.test(tl));
+  check('A4 se crea la tarjeta del jugador con su playlist', /100 canciones/.test(tl));
+  await snap(t0,'A-team-lobby');
+  // buscador: el owner ya quedó registrado. Flutter web con semántica activa vacía el campo al llegar
+  // resultados (artefacto de la capa semántica), así que se teclea SIN semántica y luego se activa.
+  await t1.reload(); await t1.waitForTimeout(6000);
+  await t1.mouse.click(200,283); await sleep(500); await t1.keyboard.type('skipss',{delay:80}); await sleep(2500);
+  await t1.screenshot({path:'shot-A-search.png'});
+  for(let i=0;i<10;i++){ await t1.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await sleep(700); if(await t1.locator('flt-semantics').count()>0) break; }
+  await sleep(800);
+  const sb=await bodyOf(t1);
+  check('A5 buscador encuentra al owner registrado ("skipss43", 2 playlists)', /skipss43/.test(sb)&&/2 playlists/.test(sb));
+  await t1.getByText('skipss43').first().click(); await sleep(2500);
+  const after=await bodyOf(t1);
+  check('A5 al elegirlo se agrega el jugador con todas sus playlists', /100 canciones/.test(after)&&/15 canciones/.test(after));
+  await (await reveal(h,'button',/Cancelar sala/)).click(); await sleep(800);
+  await h.getByRole('alertdialog').getByRole('button',{name:'Cancelar sala'}).click(); await sleep(2500);
+  check('A cancelar: host vuelve a inicio', new globalThis.URL(h.url()).pathname==='/');
+  check('A cancelar: equipos vuelven a inicio', new globalThis.URL(t0.url()).pathname==='/'&&new globalThis.URL(t1.url()).pathname==='/');
+}
+
+// ---- Partida (CLASSIC o TRIVIA) ----
+async function game(mode){
+  const T=mode==='TRIVIA', P=T?'C':'B';
+  const host=await open(URL+'/','host'+mode);
+  const code=await createRoom(host);
+  await setupSettings(host,{trivia:T,cards:T?2:3,secs:10});
+  const lob=await bodyOf(host);
+  check(P+' ajustes aplicados en lobby (cartas '+(T?2:3)+', 10 s'+(T?', Trivia':'')+')', new RegExp('Objetivo de cartas '+(T?2:3)).test(lob)&&/Segundos por turno 10/.test(lob)&&(!T||/Trivia: sin turnos fijos/.test(lob)));
+  const names=[null,'Los Punks'];
+  const teams=[]; for(const [i,n] of names.entries()) teams.push(await joinTeam(code,n,P+'team'+i));
+  const NM=['Equipo 1','Los Punks'];
+  for(const [i,t] of teams.entries()){
+    await importPlaylist(t,PL[i]);
+    await t.getByRole('button',{name:'Estoy listo'}).click(); await sleep(1500);
+  }
+  await snap(host,P+'-hostlobby-ready');
+  await (await reveal(host,'button','Iniciar partida')).click(); await sleep(3000);
+
+  const shots=new Set(); const shot=async(p,n)=>{if(!shots.has(n)){shots.add(n);await p.screenshot({path:'shot-'+P+'-'+n+'.png'});}};
+  const ctx={year:null,grade:null,stealN:0,skipDone:false,expiryDone:false,unaffordDone:false,buzzN:0,rounds:0,buzzer:-1,preScore:null,lastTurn:0,bonusN:0};
+  const plan=turn=>{ // nota por turno (CLASSIC): t1 No (nadie roba), t2 Sí, t3 No (robo aprobado), t4 No (ventana expira), t6 No (robo rechazado), resto Sí
+    if(T) return turn===3?'No':'Sí'; // t2 es la ronda donde nadie responde
+    return ({1:'No',3:'No',4:'No',6:'No'})[turn]||'Sí';
+  };
+  let over=false;
+  for(let it=0;it<400&&!over;it++){
+    await sleep(900);
+    const bh=await bodyOf(host);
+    if(await vis(host,'button','Volver al inicio')){
+      over=true; await snap(host,P+'-host-over'); await snap(teams[0],P+'-t0-over');
+      check(P+' fin de partida en host y equipos', (await vis(teams[0],'button','Volver al inicio'))&&(await vis(teams[1],'button','Volver al inicio')));
+      break;
+    }
+    const tm=bh.match(/Turno (\d+): ([^"\n]+?)( \d+s)?(["\n]|$)/);
+    const turn=tm?+tm[1]:ctx.lastTurn; if(tm) ctx.lastTurn=turn;
+    const active=tm?(tm[2].trim().startsWith('Equipo 1')?0:1):(ctx.buzzer>=0?ctx.buzzer:0);
+    const at=teams[active], other=teams[1-active];
+    // ---- ventana de robo
+    if(await vis(host,'button',/Nadie roba/)){
+      const bo=await bodyOf(other);
+      if(T&&ctx.preScore!==null&&!ctx.penaltyChecked){ctx.penaltyChecked=true; const sa=scoreOf(await bodyOf(at),NM[active]); check(P+' trivia: quien falla pierde 25 puntos ('+ctx.preScore+' → '+sa+')', sa===ctx.preScore-25);}
+      if(ctx.stealN===0){
+        check(P+' cuenta atrás "Robo: Ns" visible en host y equipo no activo', /Robo: \d+s/.test(await bodyOf(host))&&/Robo: \d+s/.test(bo));
+      }
+      check(P+' t'+turn+': el equipo activo no ve el botón de robar', !(await vis(at,'button',/ROBAR/i)));
+      check(P+' t'+turn+': ventana de robo oculta el año a los equipos', !/Año: \d{4}/.test(bo));
+      const steal=other.getByRole('button',{name:/ROBAR PUNTOS/i}).first();
+      const sc=scoreOf(bo,NM[1-active]);
+      const wantExpire=!T&&turn===4&&!ctx.expiryDone;
+      const wantSteal=!T&&(turn===3||turn===6);
+      if(sc!==null&&sc<25&&!ctx.unaffordDone){
+        ctx.unaffordDone=true;
+        check(P+' sin puntos suficientes: botón de robo deshabilitado y aviso', /ROBAR PUNTOS[^\n]*\[disabled\]/.test(bo)&&/No te alcanzan los puntos/.test(bo)&&/ROBAR PUNTOS! \(−25 pts\)/.test(bo));
+      }
+      if(wantExpire){
+        ctx.expiryDone=true; const t0=Date.now();
+        let gone=false; while(Date.now()-t0<12000){await sleep(400); if(!(await vis(host,'button',/Nadie roba/))){gone=true;break;}}
+        const dt=Date.now()-t0;
+        check(P+' ventana de robo expira sola (~5 s) y avanza (tardó '+dt+' ms)', gone&&dt<9000);
+        log.push('t'+turn+': ventana de robo expiró sola en '+dt+' ms'); continue;
+      }
+      if(wantSteal){
+        const before=sc; await steal.click({force:true,timeout:3000}); await sleep(1500);
+        const bn=await bodyOf(other), sc2=scoreOf(bn,NM[1-active]);
+        check(P+' t'+turn+': robar descuenta el costo (25): '+before+' → '+sc2, before!==null&&sc2===before-25);
+        await shot(host,'steal-grading'); await shot(other,'stealing');
+        const approve=turn===3; ctx.stealN++;
+        const cardsBefore=(await bodyOf(other)).match(/(\d+)\/\d+ cartas/g);
+        await host.getByRole('button',{name:approve?'Aprobar':'Rechazar'}).click(); log.push('t'+turn+': robo '+(approve?'APROBADO':'RECHAZADO'));
+        ctx.stealApproved=approve; ctx.thief=1-active; await sleep(1500);
+        if(approve){
+          // colocación del ladrón: el equipo activo NO coloca
+          const bth=await bodyOf(other);
+          check(P+' robo aprobado: el ladrón recibe la colocación (Antes/Después)', /Coloca la carta robada/.test(bth));
+          check(P+' robo aprobado: el equipo original no coloca', !(await vis(at,'button',/Colocar aquí/))&&/colocando la carta robada/.test(await bodyOf(at)));
+        } else {
+          const sc3=scoreOf(await bodyOf(other),NM[1-active]);
+          check(P+' robo rechazado: ladrón pierde costo + penalización (→ '+sc3+')', sc3!==null&&before!==null&&sc3===before-25-25);
+        }
+        continue;
+      }
+      ctx.stealN++; await host.getByRole('button',{name:/Nadie roba/}).click({timeout:2500}).catch(()=>{}); log.push('t'+turn+': nadie roba'); await sleep(1200); continue;
+    }
+    // ---- reproducir canción (inicio de turno)
+    if(await vis(host,'button','Reproducir canción')){
+      const ym=bh.match(/Año: (\d{4})/);
+      if(ym) ctx.year=+ym[1];
+      if(!T&&!ctx.skipDone&&turn===4){ // el equipo con ficha (ganó "Sí" en t2) usa skip gratis
+        const sk=at.getByRole('button',{name:/Skip gratis/});
+        if(await sk.isVisible().catch(()=>false)){
+          const b0=await bodyOf(at);
+          await sk.click(); ctx.skipDone=true; log.push('t4: skip con ficha'); await sleep(1800);
+          const b1=await bodyOf(at);
+          check(P+' skip con ficha (ganada con "Sí"): sin penalización y ficha consumida', +(b0.match(/Fichas de skip: (\d+)/)?.[1]??-1)>0&&+(b1.match(/Fichas de skip: (\d+)/)?.[1]??-9)===+(b0.match(/Fichas de skip: (\d+)/)?.[1]??-1)-1&&scoreOf(b1,NM[active])===scoreOf(b0,NM[active]));
+          continue;
+        } else { check(P+' t4: el equipo con "Sí" previo tiene ficha de skip', false); ctx.skipDone=true; }
+      }
+      if(T&&ctx.skipKeep){ // tras el skip el turno sigue siendo del mismo equipo: solo se reproduce y se cierra el audio
+        ctx.skipKeep=false; await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
+        await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200); log.push('trivia: canción nueva tras skip, mismo turno'); continue;
+      }
+      await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
+      if(T){
+        ctx.rounds++;
+        const both=async()=>(await vis(teams[0],'button',/RESPONDER/))&&(await vis(teams[1],'button',/RESPONDER/));
+        if(ctx.rounds===1){ // ronda 1: se pulsa DESPUÉS de cerrar el audio (estado TRIVIA_BUZZ)
+          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          check(P+' tras cerrar el audio: ambos ven "¡RESPONDER!" y el host "Nadie responde"', (await both())&&(await vis(host,'button',/Nadie responde/)));
+        } else if(ctx.rounds===2){ // ronda 2: nadie pulsa, el host pasa
+          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          check(P+' ronda sin respuesta: ambos ven "¡RESPONDER!" tras cerrar el audio', await both());
+          await host.getByRole('button',{name:/Nadie responde/}).click(); await sleep(1800);
+          check(P+' "Nadie responde" avanza a una ronda nueva sin turno asignado', (await vis(host,'button','Reproducir canción'))&&!/Turno \d+: /.test(await bodyOf(host)));
+          continue;
+        }
+        const [b0,b1]=await Promise.all(teams.map(bodyOf));
+        const v0=await vis(teams[0],'button',/RESPONDER/), v1=await vis(teams[1],'button',/RESPONDER/);
+        check(P+' ronda '+(ctx.buzzN+1)+': "¡RESPONDER!" visible para ambos equipos', v0&&v1);
+        await shot(teams[0],'buzz-t0'); await shot(host,'host-trivia');
+        const first=ctx.buzzN%2===0?1:0; // alterna: el primero que pulsa se lleva el turno
+        if(ctx.rounds===3) ctx.preScore=scoreOf(await bodyOf(teams[first]),NM[first]); // ronda que se califica No: debe perder 25
+        ctx.buzzN++; ctx.buzzer=first;
+        await teams[first].getByRole('button',{name:/RESPONDER/}).click({force:true}); await sleep(120);
+        await teams[1-first].getByRole('button',{name:/RESPONDER/}).click({force:true,timeout:1500}).catch(()=>{});
+        await sleep(1800);
+        const hb=await bodyOf(host);
+        check(P+' ronda '+ctx.buzzN+': toma el turno el primero en pulsar ('+NM[first]+')', new RegExp('Turno \\d+: '+NM[first]).test(hb));
+        check(P+' ronda '+ctx.buzzN+': el otro equipo ve que no es su turno', new RegExp('Turno de '+NM[first]).test(await bodyOf(teams[1-first])));
+        check(P+' ronda '+ctx.buzzN+': el modal del host se cierra solo y aparece la calificación', await vis(host,'button','Sí')&&(await host.locator('iframe').count())===0);
+        if(ctx.rounds===4){ // quien tiene el turno y una ficha usa skip: conserva el turno y los demás no pueden pulsar
+          const sk=teams[first].getByRole('button',{name:/Skip gratis/});
+          if(await sk.isVisible().catch(()=>false)){
+            await sk.click(); await sleep(1800);
+            const hb2=await bodyOf(host);
+            check(P+' skip en Trivia conserva el turno de '+NM[first], new RegExp('Turno \\d+: '+NM[first]).test(hb2)&&(await vis(host,'button','Reproducir canción'))&&!(await vis(teams[1-first],'button',/RESPONDER/)));
+            ctx.skipKeep=true;
+          } else check(P+' skip en Trivia: el equipo con ficha ve "Skip gratis"', false);
+        }
+        continue;
+      }
+      await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200);
+      check(P+' cerrar modal: iframe destruido (t'+turn+')', (await host.locator('iframe').count())===0);
+      continue;
+    }
+    // ---- calificación del host
+    const yesBtn=host.getByRole('button',{name:'Sí',exact:true});
+    if(await yesBtn.isVisible().catch(()=>false)&&await yesBtn.isEnabled().catch(()=>false)){
+      const g=plan(turn); ctx.grade=g; await shot(host,'grade-btns');
+      await host.getByRole('button',{name:g,exact:true}).click(); log.push('t'+turn+': host califica '+g); await sleep(1500); continue;
+    }
+    // ---- colocación (turno normal o ladrón)
+    const [b0,b1]=await Promise.all(teams.map(bodyOf));
+    let placer=-1;
+    if(/Coloca la carta robada/.test(b0)) placer=0; else if(/Coloca la carta robada/.test(b1)) placer=1;
+    else if(/Elige dónde va/.test(b0)) placer=0; else if(/Elige dónde va/.test(b1)) placer=1;
+    if(placer>=0){
+      const pt=teams[placer], pb=placer===0?b0:b1, y=ctx.year;
+      await shot(pt,'placement');
+      check(P+' t'+turn+': el equipo que no coloca no ve "Colocar aquí"', !(await vis(teams[1-placer],'button',/Colocar aquí/)));
+      const years=[...pb.matchAll(/\b(19\d\d|20\d\d)\b/g)].map(m=>+m[1]);
+      log.push('t'+turn+': colocación '+NM[placer]+' y='+y+' línea='+JSON.stringify(years));
+      if(!years.length){ await pt.getByRole('button',{name:/Colocar aquí/}).first().click(); await sleep(1500); continue; }
+      const sorted=[...years].sort((a,c)=>a-c);
+      let idx=sorted.findIndex(v=>v>=y), side='Antes'; if(idx===-1){idx=sorted.length-1;side='Después';}
+      const card=pt.getByRole('button',{name:new RegExp(String(sorted[idx]))}).first();
+      await card.click(); await sleep(900);
+      if(!shots.has('arrows')){shots.add('arrows');
+        const bA=await pt.getByRole('button',{name:/Antes/}).first().boundingBox(), bD=await pt.getByRole('button',{name:/Después/}).first().boundingBox(), bC=await card.boundingBox();
+        check(P+' flechas: "Antes" a la izquierda y "Después" a la derecha de la tarjeta', bA&&bD&&bC&&bA.x+bA.width/2<bC.x+bC.width/2&&bD.x+bD.width/2>bC.x+bC.width/2);}
+      await pt.getByRole('button',{name:new RegExp(side)}).first().click(); await sleep(1800); continue;
+    }
+    // ---- bono
+    const act=teams[active];
+    if(await vis(act,'button','Adivinar Álbum')){ await act.getByRole('button',{name:'Adivinar Álbum'}).click(); log.push('bono: intento'); await sleep(1200); continue; }
+    if(await vis(host,'button','Aprobar')){ await host.getByRole('button',{name:'Aprobar'}).click(); log.push('bono aprobado'); await sleep(1200); continue; }
+    // ---- resumen
+    if(await vis(host,'button','Siguiente turno')){
+      await shot(host,'summary');
+      const sb=await bodyOf(teams[0]);
+      if(ctx.grade==='Sí'&&!ctx.tokenMsg&&/ficha de skip/.test(sb+await bodyOf(teams[1]))){ctx.tokenMsg=true; check(P+' resumen tras "Sí" anuncia la ficha de skip', true);}
+      if(ctx.stealApproved&&/robó/.test(sb)){ ctx.stealApproved=false; check(P+' resumen del robo aprobado indica colocación/carta', /robó y colocó (bien|mal)|robó la canción/.test(sb)); }
+      await host.getByRole('button',{name:'Siguiente turno'}).click(); log.push('siguiente'); ctx.buzzer=-1; continue;
+    }
+  }
+  check(P+' la partida terminó (cartas objetivo alcanzadas)', over);
+  console.log('--- LOG '+mode+'\n'+log.splice(0).join('\n'));
+}
+if(run('B')) await game('CLASSIC');
+if(run('C')) await game('TRIVIA');
+}catch(e){console.log('ERR',e.stack||e.message); results.push('FAIL excepción: '+e.message);}
+check('8 cero errores de consola', errs.length===0);
+console.log(results.join('\n'));console.log('ERRS',errs.slice(0,10));
+await b.close();process.exit(0);

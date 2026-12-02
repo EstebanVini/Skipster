@@ -4,7 +4,7 @@
  */
 import type { Card, Match, Status, Team } from "./contract.js";
 
-/** Estados en los que los equipos pueden ver la canción del turno. */
+/** Estados en los que los equipos pueden ver la canción del turno (no en el robo: deben adivinarla). */
 const REVEALED: Status[] = ["TURN_SUMMARY", "GAME_OVER"];
 /** Durante el bono el equipo adivina el álbum: se ocultan álbum, portada e id (abriría el track en Spotify). */
 const BONUS: Status[] = ["BONUS_DECISION", "HOST_BONUS_GRADING"];
@@ -15,6 +15,7 @@ const publicTeam = (t: Team, timeline: Card[]) => ({
   connected: t.socketId !== null,
   isReady: t.isReady,
   score: t.score,
+  skips: t.skips,
   players: t.players.map((p) => ({ playerId: p.playerId, name: p.name, playlistIds: [...p.playlistIds] })),
   timeline: timeline.map((c) => ({ ...c })),
 });
@@ -35,6 +36,7 @@ function turnBase(m: Match) {
   if (!t) return null;
   return {
     turnNumber: t.turnNumber,
+    // -1 (Trivia sin buzz) no existe en teams: sale null.
     activeTeamId: m.teams[t.activeTeamIndex]?.teamId ?? null,
     skipUsed: t.skipUsed,
     selectedSlotIndex: t.selectedSlotIndex,
@@ -43,6 +45,10 @@ function turnBase(m: Match) {
     timelineCorrect: t.timelineCorrect,
     bonusAttempted: t.bonusAttempted,
     bonusApproved: t.bonusApproved,
+    stealerTeamId: t.stealerTeamId,
+    stealApproved: t.stealApproved,
+    stealSlotIndex: t.stealSlotIndex,
+    stealTimelineCorrect: t.stealTimelineCorrect,
   };
 }
 

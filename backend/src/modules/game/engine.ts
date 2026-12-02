@@ -3,38 +3,69 @@
  * Implementa la máquina de estados (§2.4), la validación de la línea del tiempo (§2.2) y la puntuación (§2.3).
  * Autorización de rol (host vs equipo) la hace socket.ts; aquí solo se valida que el equipo sea el activo.
  */
-import type { Card, Grade, Match, Player, Status, TurnTrack } from "./contract.js";
+import { settingsSchema, type Card, type DeckTrack, type Grade, type Match, type Player, type Status, type Team, type Turn, type TurnTrack } from "./contract.js";
 
 export const MAX_TEAMS = 8;
+/** Ventana de robo. ponytail: constante fija, no es un ajuste. */
+export const STEAL_WINDOW_MS = 5_000;
 
 export type Action =
   | { type: "SET_HOST_SOCKET"; socketId: string | null }
   | { type: "SET_TEAM_SOCKET"; teamId: string; socketId: string | null }
   | { type: "JOIN_TEAM"; teamId: string; name: string; reconnectToken: string; socketId: string | null }
   | { type: "KICK_TEAM"; teamId: string }
+  /** Parcial sin validar: el motor lo fusiona y valida con settingsSchema. */
+  | { type: "UPDATE_SETTINGS"; settings: Record<string, unknown> }
   | { type: "UPDATE_TEAM"; teamId: string; players: Player[] }
   | { type: "TOGGLE_READY"; teamId: string; isReady: boolean }
   /** `deck` ya barajado por el llamador. */
-  | { type: "START"; deck: TurnTrack[] }
+  | { type: "START"; deck: DeckTrack[] }
   | { type: "EMBED_CLOSED" }
+  | { type: "BUZZ"; teamId: string }
   | { type: "USE_SKIP"; teamId: string }
   | { type: "SELECT_SLOT"; teamId: string; slotIndex: number }
   | { type: "TIMER_EXPIRED" }
   | { type: "GRADE_TURN"; grade: Grade }
   | { type: "BONUS_DECISION"; teamId: string; attempt: boolean }
   | { type: "GRADE_BONUS"; approved: boolean }
+  | { type: "STEAL"; teamId: string }
+  | { type: "GRADE_STEAL"; approved: boolean }
+  | { type: "STEAL_EXPIRED" }
   | { type: "NEXT_TURN" };
 
 export type Result = { ok: true; match: Match } | { ok: false; code: string; message: string };
 
 const fail = (code: string, message: string): Result => ({ ok: false, code, message });
 
-/** §2.2: válido si Y_izq ≤ Y ≤ Y_der (extremos ±∞). */
-export function isSlotCorrect(timeline: Card[], slotIndex: number, year: number): boolean {
-  if (slotIndex < 0 || slotIndex > timeline.length) return false;
+/** Regla básica §2.2: válido si Y_izq ≤ Y ≤ Y_der (extremos ±∞). */
+function basicSlot(timeline: Card[], slotIndex: number, year: number): boolean {
   const left = slotIndex > 0 ? timeline[slotIndex - 1]!.releaseYear : -Infinity;
   const right = slotIndex < timeline.length ? timeline[slotIndex]!.releaseYear : Infinity;
   return left <= year && year <= right;
+}
+
+/**
+ * §2.2 + años repetidos: un hueco dentro de un tramo del mismo año equivale a todo el tramo,
+ * así que vale si lo es el hueco previo al tramo o el posterior.
+ */
+export function isSlotCorrect(timeline: Card[], slotIndex: number, year: number): boolean {
+  if (slotIndex < 0 || slotIndex > timeline.length) return false;
+  if (basicSlot(timeline, slotIndex, year)) return true;
+  if (slotIndex === 0 || slotIndex === timeline.length) return false;
+  const y = timeline[slotIndex]!.releaseYear;
+  if (timeline[slotIndex - 1]!.releaseYear !== y) return false;
+  let start = slotIndex;
+  while (start > 0 && timeline[start - 1]!.releaseYear === y) start--;
+  let end = slotIndex;
+  while (end < timeline.length && timeline[end]!.releaseYear === y) end++;
+  return basicSlot(timeline, start, year) || basicSlot(timeline, end, year);
+}
+
+/** Nombre automático `Equipo N` (N = equipos + 1, sube mientras esté tomado). */
+export function nextTeamName(teams: { name: string }[]): string {
+  let n = teams.length + 1;
+  while (teams.some((t) => t.name.toLowerCase() === `equipo ${n}`)) n++;
+  return `Equipo ${n}`;
 }
 
 const toCard = ({ spotifyId, title, artist, album, releaseYear, coverUrl }: TurnTrack): Card => ({
@@ -51,10 +82,24 @@ function insertSorted(timeline: Card[], card: Card) {
   timeline.splice(i === -1 ? timeline.length : i, 0, card);
 }
 
-function draw(m: Match): TurnTrack | null {
-  const track = m.deck.remaining.pop() ?? null;
-  if (track) m.deck.usedTrackIds.push(track.spotifyId);
-  return track;
+/** deckMode: en TRIVIA siempre MIXED. OWN = solo playlists del equipo; INVERTED = solo las de otros. */
+function usableFor(m: Match, t: DeckTrack, teamId: string | undefined): boolean {
+  if (m.settings.gameMode === "TRIVIA" || m.settings.deckMode === "MIXED" || !teamId) return true;
+  const owned = t.ownerTeamIds.includes(teamId);
+  return m.settings.deckMode === "OWN" ? owned : !owned;
+}
+
+/** Saca la última canción válida para el equipo (el mazo viene barajado). `ownerTeamIds` no pasa al turno. */
+function draw(m: Match, teamIndex: number): TurnTrack | null {
+  const teamId = m.teams[teamIndex]?.teamId;
+  for (let i = m.deck.remaining.length - 1; i >= 0; i--) {
+    if (!usableFor(m, m.deck.remaining[i]!, teamId)) continue;
+    const { ownerTeamIds, ...track } = m.deck.remaining.splice(i, 1)[0]!;
+    void ownerTeamIds;
+    m.deck.usedTrackIds.push(track.spotifyId);
+    return track;
+  }
+  return null;
 }
 
 function gameOverByScore(m: Match) {
@@ -64,12 +109,14 @@ function gameOverByScore(m: Match) {
 }
 
 function startTurn(m: Match, teamIndex: number, turnNumber: number) {
-  const track = draw(m);
+  // Trivia: nadie tiene el turno hasta que alguien pulsa el botón.
+  const idx = m.settings.gameMode === "TRIVIA" ? -1 : teamIndex;
+  const track = draw(m, idx);
   if (!track) return gameOverByScore(m);
   m.status = "TURN_AUDIO_PLAYBACK";
   m.currentTurn = {
     turnNumber,
-    activeTeamIndex: teamIndex,
+    activeTeamIndex: idx,
     track,
     skipUsed: false,
     selectedSlotIndex: null,
@@ -78,7 +125,44 @@ function startTurn(m: Match, teamIndex: number, turnNumber: number) {
     timelineCorrect: null,
     bonusAttempted: false,
     bonusApproved: null,
+    stealerTeamId: null,
+    stealApproved: null,
+    stealSlotIndex: null,
+    stealTimelineCorrect: null,
   };
+}
+
+/** Abre el robo con su cuenta atrás de 5 s; el servidor avanza solo al vencer (STEAL_EXPIRED). */
+function openSteal(m: Match, turn: Turn, now: Date) {
+  m.status = "STEAL_WINDOW";
+  turn.timerEndsAt = new Date(now.getTime() + STEAL_WINDOW_MS);
+}
+
+/** Solo en Trivia fallar cuesta puntos al equipo que tomó el turno. */
+function triviaPenalty(m: Match, team: Team | undefined) {
+  if (m.settings.gameMode === "TRIVIA" && team) team.score += m.settings.pointsTriviaFail;
+}
+
+/** Equipos que cumplen winCondition; si varios, los de más puntos (empate = varios). */
+function winners(m: Match): string[] {
+  const { winCondition, targetTimelineLength, targetPoints } = m.settings;
+  const done = m.teams.filter((t) => {
+    const cards = t.timeline.length >= targetTimelineLength;
+    const points = t.score >= targetPoints;
+    return winCondition === "CARDS" ? cards : winCondition === "POINTS" ? points : cards && points;
+  });
+  const top = Math.max(...done.map((t) => t.score));
+  return done.filter((t) => t.score === top).map((t) => t.teamId);
+}
+
+function advance(m: Match, turn: Turn) {
+  const won = winners(m);
+  if (won.length > 0) {
+    m.status = "GAME_OVER";
+    m.winnerTeamIds = won;
+    return;
+  }
+  startTurn(m, (turn.activeTeamIndex + 1) % m.teams.length, turn.turnNumber + 1);
 }
 
 export function apply(match: Match, action: Action, now: Date): Result {
@@ -116,6 +200,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
         reconnectToken: action.reconnectToken,
         isReady: false,
         score: 0,
+        skips: 0,
         players: [],
         timeline: [],
       });
@@ -128,6 +213,15 @@ export function apply(match: Match, action: Action, now: Date): Result {
       m.teams = m.teams.filter((t) => t.teamId !== action.teamId);
       return { ok: true, match: m };
     }
+
+    case "UPDATE_SETTINGS":
+      if (!expect("LOBBY")) return wrongState();
+      {
+        const merged = settingsSchema.safeParse({ ...m.settings, ...action.settings });
+        if (!merged.success) return fail("INVALID_INPUT", "Ajustes inválidos");
+        m.settings = merged.data;
+      }
+      return { ok: true, match: m };
 
     case "UPDATE_TEAM": {
       if (!expect("LOBBY")) return wrongState();
@@ -157,64 +251,121 @@ export function apply(match: Match, action: Action, now: Date): Result {
         return fail("NOT_ENOUGH_TRACKS", `Se necesitan al menos ${needed} canciones jugables`);
       }
       m.deck = { remaining: [...action.deck], usedTrackIds: [] };
-      for (const t of m.teams) {
+      // Cada equipo necesita sus cartas iniciales y al menos una canción para jugar según deckMode.
+      const perTeam = m.settings.initialCards + 1;
+      if (m.teams.some((t) => action.deck.filter((d) => usableFor(m, d, t.teamId)).length < perTeam)) {
+        return fail("NOT_ENOUGH_TRACKS", `Cada equipo necesita al menos ${perTeam} canciones jugables`);
+      }
+      for (const [idx, t] of m.teams.entries()) {
         t.score = 0;
+        t.skips = 0;
         t.timeline = [];
-        for (let i = 0; i < m.settings.initialCards; i++) insertSorted(t.timeline, toCard(draw(m)!));
+        for (let i = 0; i < m.settings.initialCards; i++) {
+          const card = draw(m, idx);
+          if (!card) return fail("NOT_ENOUGH_TRACKS", "No hay canciones suficientes para las cartas iniciales");
+          insertSorted(t.timeline, toCard(card));
+        }
       }
       startTurn(m, 0, 1);
+      // Las cartas iniciales consumen canciones compartidas: si al primer equipo no le queda ninguna, no se arranca.
+      if (m.status === "GAME_OVER") return fail("NOT_ENOUGH_TRACKS", "No quedan canciones suficientes tras repartir las cartas iniciales");
       return { ok: true, match: m };
     }
 
     case "EMBED_CLOSED":
       if (!expect("TURN_AUDIO_PLAYBACK") || !turn) return wrongState();
+      if (turn.activeTeamIndex === -1) {
+        // Trivia sin turno: el audio terminó y se espera el primer buzz.
+        m.status = "TRIVIA_BUZZ";
+        return { ok: true, match: m };
+      }
       m.status = "TURN_GUESSING_TIMER";
       turn.timerEndsAt = new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
       return { ok: true, match: m };
+
+    case "BUZZ": {
+      // El primero gana: la cola de la sala serializa; el segundo ya ve TURN_GUESSING_TIMER (INVALID_STATE).
+      if (m.settings.gameMode !== "TRIVIA" || !expect("TURN_AUDIO_PLAYBACK", "TRIVIA_BUZZ") || !turn) return wrongState();
+      if (turn.activeTeamIndex !== -1) return wrongState();
+      const idx = m.teams.findIndex((t) => t.teamId === action.teamId);
+      if (idx < 0) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
+      turn.activeTeamIndex = idx;
+      m.status = "TURN_GUESSING_TIMER";
+      turn.timerEndsAt = new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
+      return { ok: true, match: m };
+    }
 
     case "USE_SKIP": {
       if (!expect("TURN_AUDIO_PLAYBACK", "TURN_GUESSING_TIMER") || !turn || !activeTeam) return wrongState();
       if (activeTeam.teamId !== action.teamId) return notYourTurn();
       if (turn.skipUsed) return fail("SKIP_USED", "Ya usaste el Skip en este turno");
-      const next = draw(m);
+      const next = draw(m, turn.activeTeamIndex);
       if (!next) return fail("DECK_EMPTY", "No quedan canciones para saltar");
-      activeTeam.score += m.settings.pointsSkipPenalty;
+      // Con ficha es gratis; sin ficha se paga la penalización. En Trivia el turno se conserva.
+      if (activeTeam.skips > 0) activeTeam.skips--;
+      else activeTeam.score += m.settings.pointsSkipPenalty;
       Object.assign(turn, { track: next, skipUsed: true, selectedSlotIndex: null, timerEndsAt: null });
       m.status = "TURN_AUDIO_PLAYBACK";
       return { ok: true, match: m };
     }
 
-    case "SELECT_SLOT":
-      if (!expect("TURN_GUESSING_TIMER") || !turn || !activeTeam) return wrongState();
-      if (activeTeam.teamId !== action.teamId) return notYourTurn();
-      if (action.slotIndex > activeTeam.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
-      turn.selectedSlotIndex = action.slotIndex;
+    case "GRADE_TURN":
+      // El host califica mientras corre el timer; calificar lo detiene.
+      if (!expect("TURN_GUESSING_TIMER") || !turn?.timerEndsAt) return wrongState();
+      // Una calificación que llega tras vencer el tiempo (antes de que corra TIMER_EXPIRED) cuenta como NO.
+      turn.hostGrade = now.getTime() >= turn.timerEndsAt.getTime() ? "NO" : action.grade;
       turn.timerEndsAt = null;
-      m.status = "HOST_GRADING";
+      // NO: sin colocación ni carta ni puntos; se abre el robo.
+      if (turn.hostGrade === "NO") {
+        turn.timelineCorrect = false;
+        triviaPenalty(m, activeTeam);
+        openSteal(m, turn, now);
+      } else {
+        if (turn.hostGrade === "YES" && activeTeam) activeTeam.skips++;
+        m.status = "TEAM_PLACEMENT";
+      }
       return { ok: true, match: m };
 
     case "TIMER_EXPIRED":
       if (!expect("TURN_GUESSING_TIMER") || !turn?.timerEndsAt) return wrongState();
       // setTimeout puede adelantarse ~1 ms; una expiración vieja/prematura se ignora.
       if (now.getTime() + 100 < turn.timerEndsAt.getTime()) return fail("TIMER_NOT_EXPIRED", "El tiempo aún no termina");
-      turn.timerEndsAt = null;
-      m.status = "HOST_GRADING";
+      turn.hostGrade = "NO";
+      turn.timelineCorrect = false;
+      triviaPenalty(m, activeTeam);
+      openSteal(m, turn, now);
       return { ok: true, match: m };
 
-    case "GRADE_TURN": {
-      if (!expect("HOST_GRADING") || !turn?.track || !activeTeam) return wrongState();
-      const s = m.settings;
-      const correct =
-        turn.selectedSlotIndex !== null && isSlotCorrect(activeTeam.timeline, turn.selectedSlotIndex, turn.track.releaseYear);
-      turn.hostGrade = action.grade;
-      turn.timelineCorrect = correct;
-      if (!correct) {
+    case "SELECT_SLOT": {
+      if (expect("STEAL_PLACEMENT")) {
+        // El ladrón coloca la carta en su propia línea.
+        const thief = team(turn?.stealerTeamId ?? "");
+        if (!turn?.track || !thief) return wrongState();
+        if (thief.teamId !== action.teamId) return notYourTurn();
+        if (action.slotIndex > thief.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
+        const ok = isSlotCorrect(thief.timeline, action.slotIndex, turn.track.releaseYear);
+        turn.stealSlotIndex = action.slotIndex;
+        turn.stealTimelineCorrect = ok;
+        if (ok) insertSorted(thief.timeline, toCard(turn.track));
+        thief.score += ok ? m.settings.pointsStealWin : m.settings.pointsStealFail;
         m.status = "TURN_SUMMARY";
         return { ok: true, match: m };
       }
-      activeTeam.timeline.splice(turn.selectedSlotIndex!, 0, toCard(turn.track));
-      activeTeam.score += { YES: s.pointsExact, PARTIAL: s.pointsPartial, NO: s.pointsTimelineOnly }[action.grade];
-      const bonus = action.grade === "YES" || (action.grade === "PARTIAL" && s.bonusOnPartial);
+      if (!expect("TEAM_PLACEMENT") || !turn?.track || !turn.hostGrade || !activeTeam) return wrongState();
+      if (activeTeam.teamId !== action.teamId) return notYourTurn();
+      if (action.slotIndex > activeTeam.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
+      const s = m.settings;
+      const correct = isSlotCorrect(activeTeam.timeline, action.slotIndex, turn.track.releaseYear);
+      turn.selectedSlotIndex = action.slotIndex;
+      turn.timelineCorrect = correct;
+      if (!correct) {
+        triviaPenalty(m, activeTeam);
+        openSteal(m, turn, now);
+        return { ok: true, match: m };
+      }
+      insertSorted(activeTeam.timeline, toCard(turn.track));
+      activeTeam.score += (turn.hostGrade === "YES" ? s.pointsExact : s.pointsPartial);
+      const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
       m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
       return { ok: true, match: m };
     }
@@ -234,15 +385,58 @@ export function apply(match: Match, action: Action, now: Date): Result {
       m.status = "TURN_SUMMARY";
       return { ok: true, match: m };
 
-    case "NEXT_TURN": {
-      if (!expect("TURN_SUMMARY") || !turn) return wrongState();
-      const winner = m.teams.find((t) => t.timeline.length >= m.settings.targetTimelineLength);
-      if (winner) {
-        m.status = "GAME_OVER";
-        m.winnerTeamIds = [winner.teamId];
-        return { ok: true, match: m };
+    case "STEAL": {
+      if (!expect("STEAL_WINDOW") || !turn) return wrongState();
+      // Un robo que llega tras vencer la ventana (antes de STEAL_EXPIRED) ya no cuenta.
+      if (turn.timerEndsAt && now.getTime() >= turn.timerEndsAt.getTime()) return wrongState();
+      if (!team(action.teamId)) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
+      if (activeTeam?.teamId === action.teamId) return fail("CANNOT_STEAL", "No puedes robar tu propio turno");
+      const thief = team(action.teamId)!;
+      const cost = m.settings.pointsStealCost;
+      if (cost > 0 && thief.score < cost) return fail("CANNOT_AFFORD", "No tienes puntos suficientes para robar");
+      // El primero gana: la cola de la sala serializa y un segundo intento ya ve HOST_STEAL_GRADING (INVALID_STATE).
+      thief.score -= cost;
+      turn.timerEndsAt = null;
+      turn.stealerTeamId = action.teamId;
+      m.status = "HOST_STEAL_GRADING";
+      return { ok: true, match: m };
+    }
+
+    case "GRADE_STEAL": {
+      if (!expect("HOST_STEAL_GRADING") || !turn) return wrongState();
+      const thief = team(turn.stealerTeamId ?? "");
+      if (!thief) return wrongState();
+      turn.stealApproved = action.approved;
+      if (action.approved) {
+        // Título correcto: gana ficha de skip y coloca la carta (puntos al colocar).
+        thief.skips++;
+        m.status = "STEAL_PLACEMENT";
+      } else {
+        thief.score += m.settings.pointsStealFail;
+        m.status = "TURN_SUMMARY";
       }
-      startTurn(m, (turn.activeTeamIndex + 1) % m.teams.length, turn.turnNumber + 1);
+      return { ok: true, match: m };
+    }
+
+    case "STEAL_EXPIRED":
+      if (!expect("STEAL_WINDOW") || !turn) return wrongState();
+      // Una expiración prematura (setTimeout adelantado) se ignora.
+      if (turn.timerEndsAt && now.getTime() + 100 < turn.timerEndsAt.getTime()) return fail("TIMER_NOT_EXPIRED", "El tiempo aún no termina");
+      turn.timerEndsAt = null;
+      advance(m, turn);
+      return { ok: true, match: m };
+
+    case "NEXT_TURN": {
+      // STEAL_WINDOW: el host decide que nadie roba. TRIVIA_BUZZ: nadie pulsó el botón.
+      // ponytail: salida de emergencia si el equipo (activo o ladrón) se fue en plena colocación; sin timer propio.
+      // Va directo al siguiente turno (sin abrir robo): más simple y no deja la sala esperando al host dos veces.
+      const stuck =
+        (expect("TEAM_PLACEMENT") && activeTeam?.socketId === null) ||
+        (expect("STEAL_PLACEMENT") && team(turn?.stealerTeamId ?? "")?.socketId === null);
+      if (!(expect("TURN_SUMMARY", "STEAL_WINDOW", "TRIVIA_BUZZ") || stuck) || !turn) return wrongState();
+      if (stuck && expect("TEAM_PLACEMENT")) turn.timelineCorrect = false;
+      turn.timerEndsAt = null;
+      advance(m, turn);
       return { ok: true, match: m };
     }
   }
