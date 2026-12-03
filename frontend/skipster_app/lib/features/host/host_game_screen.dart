@@ -130,8 +130,18 @@ class _HostGameScreenState extends State<HostGameScreen> {
           ],
         ],
       ),
-      MatchStatus.bonusDecision => const GameMessage(
-        'El equipo decide si intenta adivinar el álbum…',
+      MatchStatus.bonusDecision => Column(
+        children: [
+          if (turn?.timerEndsAt != null) ...[
+            GameTimer(
+              endsAt: turn!.timerEndsAt!,
+              serverNow: s.serverNow,
+              totalSeconds: s.settings.bonusDecisionSeconds,
+            ),
+            const SizedBox(height: 12),
+          ],
+          const GameMessage('El equipo decide si intenta adivinar el álbum…'),
+        ],
       ),
       MatchStatus.hostBonusGrading => _ApproveReject(
         onGrade: (ok) => widget.send('host:grade_bonus', {'approved': ok}),

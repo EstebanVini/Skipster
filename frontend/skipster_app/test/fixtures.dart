@@ -7,6 +7,7 @@ Map<String, Object?> settings() => {
   'pointsTriviaFail': -25,
   'targetTimelineLength': 10,
   'turnTimerSeconds': 30,
+  'bonusDecisionSeconds': 10,
   'initialCards': 0,
   'bonusOnPartial': false,
   'pointsExact': 100,

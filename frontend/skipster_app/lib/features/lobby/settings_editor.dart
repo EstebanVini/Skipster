@@ -69,7 +69,6 @@ class _SettingsEditorState extends State<SettingsEditor> {
         _Section(
           title: 'Modo de juego',
           icon: Icons.sports_esports,
-          initiallyExpanded: true,
           children: [
             _Choice<GameMode>(
               label: 'Modo de juego',
@@ -130,7 +129,6 @@ class _SettingsEditorState extends State<SettingsEditor> {
         _Section(
           title: 'Objetivos y tiempo',
           icon: Icons.flag,
-          initiallyExpanded: true,
           children: [
             if (showPoints)
               StepperRow(
@@ -167,6 +165,15 @@ class _SettingsEditorState extends State<SettingsEditor> {
               step: 5,
               onChanged: (v) => _apply(s.copyWith(turnTimerSeconds: v), {
                 'turnTimerSeconds': v,
+              }),
+            ),
+            StepperRow(
+              label: 'Segundos para decidir el bono',
+              value: s.bonusDecisionSeconds,
+              min: 3,
+              max: 60,
+              onChanged: (v) => _apply(s.copyWith(bonusDecisionSeconds: v), {
+                'bonusDecisionSeconds': v,
               }),
             ),
             StepperRow(
@@ -270,18 +277,16 @@ class _SettingsEditorState extends State<SettingsEditor> {
   }
 }
 
-/// Sección plegable con el estilo de tarjeta neón.
+/// Sección plegable con el estilo de tarjeta neón (cerrada por defecto).
 class _Section extends StatelessWidget {
   const _Section({
     required this.title,
     required this.icon,
     required this.children,
-    this.initiallyExpanded = false,
   });
 
   final String title;
   final IconData icon;
-  final bool initiallyExpanded;
   final List<Widget> children;
 
   @override
@@ -296,9 +301,10 @@ class _Section extends StatelessWidget {
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          // Recuerda si el host la abrió aunque la lista del lobby se reconstruya (p. ej. entra un equipo).
+          key: PageStorageKey('settings:$title'),
           shape: const Border(),
           collapsedShape: const Border(),
-          initiallyExpanded: initiallyExpanded,
           leading: Icon(icon, color: Brand.neonYellow),
           title: Text(title),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

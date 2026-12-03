@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { MongoServerError } from "mongodb";
 import { mongo } from "../../config/db.js";
-import type { Match, Settings } from "./contract.js";
+import { settingsObject, type Match, type Settings } from "./contract.js";
 
 /** Partidas sin actividad durante este tiempo se borran solas (índice TTL). */
 const ABANDONED_AFTER_S = 24 * 3600;
@@ -18,7 +18,10 @@ export async function ensureMatchIndexes() {
 }
 
 export async function findMatch(roomCode: string): Promise<Match | null> {
-  return matches().findOne({ roomCode }, { projection: { _id: 0 } });
+  const m = await matches().findOne({ roomCode }, { projection: { _id: 0 } });
+  // Partidas guardadas antes de agregar un ajuste nuevo: se completan con sus defaults.
+  if (m) m.settings = settingsObject.parse(m.settings);
+  return m;
 }
 
 export async function deleteMatch(roomCode: string) {

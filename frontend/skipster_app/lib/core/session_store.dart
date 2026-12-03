@@ -11,6 +11,7 @@ final class Session {
     required this.roomCode,
     required this.token,
     this.teamId,
+    this.savedAt,
   });
 
   final SessionRole role;
@@ -20,11 +21,15 @@ final class Session {
   final String token;
   final String? teamId;
 
+  /// Cuándo se guardó (epoch ms); sesiones viejas no se ofrecen para retomar.
+  final int? savedAt;
+
   Map<String, Object> toJson() => {
     'role': role.name,
     'roomCode': roomCode,
     'token': token,
     'teamId': ?teamId,
+    'savedAt': ?savedAt,
   };
 
   static final _uuid = RegExp(
@@ -47,6 +52,7 @@ final class Session {
             roomCode: roomCode,
             token: token,
             teamId: m['teamId'] as String?,
+            savedAt: m['savedAt'] as int?,
           ),
         _ => null,
       };
@@ -54,6 +60,8 @@ final class Session {
       return null;
     } on ArgumentError {
       return null; // byName con rol desconocido
+    } on TypeError {
+      return null; // teamId/savedAt con tipo inesperado
     }
   }
 }
@@ -75,8 +83,35 @@ class SessionStore {
     return raw == null ? null : Session.tryParse(raw);
   }
 
-  Future<void> save(Session s) =>
-      _prefs.setString(_key(s.role, s.roomCode), jsonEncode(s.toJson()));
+  Future<void> save(Session s) => _prefs.setString(
+    _key(s.role, s.roomCode),
+    jsonEncode(
+      Session(
+        role: s.role,
+        roomCode: s.roomCode,
+        token: s.token,
+        teamId: s.teamId,
+        savedAt: DateTime.now().millisecondsSinceEpoch,
+      ).toJson(),
+    ),
+  );
+
+  /// Las salas abandonadas se borran a las 24 h en el servidor; más allá no vale la pena ofrecerlas.
+  static const _maxAge = Duration(hours: 24);
+
+  /// Sesiones guardadas recientes (para volver a una partida tras cerrar la app), la más nueva primero.
+  List<Session> all() {
+    final minSavedAt = DateTime.now().subtract(_maxAge).millisecondsSinceEpoch;
+    final sessions = [
+      for (final k in _prefs.getKeys())
+        if (k.startsWith('session:'))
+          if (_prefs.get(k) case final String raw)
+            if (Session.tryParse(raw) case final s?)
+              // Sin savedAt = guardada antes de esta versión: se ofrece igual.
+              if ((s.savedAt ?? minSavedAt) >= minSavedAt) s,
+    ];
+    return sessions..sort((a, b) => (b.savedAt ?? 0).compareTo(a.savedAt ?? 0));
+  }
 
   Future<void> clear(SessionRole role, String roomCode) =>
       _prefs.remove(_key(role, roomCode));

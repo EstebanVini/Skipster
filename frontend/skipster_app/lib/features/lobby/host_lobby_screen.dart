@@ -169,6 +169,7 @@ class _HostLobbyBody extends ConsumerWidget {
         Text('Ajustes', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         SettingsEditor(
+          key: const ValueKey('settings-editor'),
           settings: state.settings,
           onChange: (partial) =>
               guarded(context, () => service.updateSettings(partial)),

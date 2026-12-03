@@ -104,6 +104,35 @@ test("bonusOnPartial habilita el bono con Parcial", () => {
   assert.equal(m.status, "BONUS_DECISION");
 });
 
+test("bono: cuenta atrás de bonusDecisionSeconds; al vencer pasa solo y una decisión tardía no cuenta", () => {
+  const toBonus = () => {
+    let m = started([], track("song", 2010), { bonusDecisionSeconds: 10 });
+    m = must(m, { type: "EMBED_CLOSED" });
+    m = must(m, { type: "GRADE_TURN", grade: "YES" });
+    return must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 1 }, new Date(5_000));
+  };
+  let m = toBonus();
+  assert.equal(m.status, "BONUS_DECISION");
+  assert.equal(m.currentTurn?.timerEndsAt?.getTime(), 15_000);
+  const early = apply(m, { type: "BONUS_EXPIRED" }, new Date(10_000));
+  assert.equal(early.ok || early.code, "TIMER_NOT_EXPIRED");
+  m = must(m, { type: "BONUS_EXPIRED" }, new Date(15_000));
+  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.currentTurn?.bonusAttempted, false);
+  assert.equal(m.currentTurn?.timerEndsAt, null);
+  assert.equal(m.teams[0]!.score, 100);
+
+  // A tiempo: intenta el bono y se detiene el timer.
+  m = must(toBonus(), { type: "BONUS_DECISION", teamId: "A", attempt: true }, new Date(14_000));
+  assert.equal(m.status, "HOST_BONUS_GRADING");
+  assert.equal(m.currentTurn?.timerEndsAt, null);
+
+  // Tarde (antes de que corra BONUS_EXPIRED): cuenta como pasar.
+  m = must(toBonus(), { type: "BONUS_DECISION", teamId: "A", attempt: true }, new Date(15_000));
+  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.currentTurn?.bonusAttempted, false);
+});
+
 test("skip: resta puntos, cambia canción, máximo 1 por turno, solo el equipo activo", () => {
   let m = started([track("b", 1970), track("a", 1960)], track("song", 1995));
   const other = apply(m, { type: "USE_SKIP", teamId: "B" }, new Date());

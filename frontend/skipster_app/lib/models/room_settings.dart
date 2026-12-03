@@ -50,6 +50,7 @@ final class RoomSettings {
     this.pointsTriviaFail = -25,
     this.targetTimelineLength = 10,
     this.turnTimerSeconds = 30,
+    this.bonusDecisionSeconds = 10,
     this.initialCards = 0,
     this.bonusOnPartial = false,
     this.pointsExact = 100,
@@ -69,6 +70,9 @@ final class RoomSettings {
   final int pointsTriviaFail;
   final int targetTimelineLength;
   final int turnTimerSeconds;
+
+  /// Segundos para decidir si se intenta el bono de álbum.
+  final int bonusDecisionSeconds;
   final int initialCards;
   final bool bonusOnPartial;
   final int pointsExact;
@@ -89,6 +93,7 @@ final class RoomSettings {
       'pointsTriviaFail': int pointsTriviaFail,
       'targetTimelineLength': int targetTimelineLength,
       'turnTimerSeconds': int turnTimerSeconds,
+      'bonusDecisionSeconds': int bonusDecisionSeconds,
       'initialCards': int initialCards,
       'bonusOnPartial': bool bonusOnPartial,
       'pointsExact': int pointsExact,
@@ -108,6 +113,7 @@ final class RoomSettings {
         pointsTriviaFail: pointsTriviaFail,
         targetTimelineLength: targetTimelineLength,
         turnTimerSeconds: turnTimerSeconds,
+        bonusDecisionSeconds: bonusDecisionSeconds,
         initialCards: initialCards,
         bonusOnPartial: bonusOnPartial,
         pointsExact: pointsExact,
@@ -130,6 +136,7 @@ final class RoomSettings {
     'pointsTriviaFail': pointsTriviaFail,
     'targetTimelineLength': targetTimelineLength,
     'turnTimerSeconds': turnTimerSeconds,
+    'bonusDecisionSeconds': bonusDecisionSeconds,
     'initialCards': initialCards,
     'bonusOnPartial': bonusOnPartial,
     'pointsExact': pointsExact,
@@ -150,6 +157,7 @@ final class RoomSettings {
     int? pointsTriviaFail,
     int? targetTimelineLength,
     int? turnTimerSeconds,
+    int? bonusDecisionSeconds,
     int? initialCards,
     bool? bonusOnPartial,
     int? pointsExact,
@@ -168,6 +176,7 @@ final class RoomSettings {
     pointsTriviaFail: pointsTriviaFail ?? this.pointsTriviaFail,
     targetTimelineLength: targetTimelineLength ?? this.targetTimelineLength,
     turnTimerSeconds: turnTimerSeconds ?? this.turnTimerSeconds,
+    bonusDecisionSeconds: bonusDecisionSeconds ?? this.bonusDecisionSeconds,
     initialCards: initialCards ?? this.initialCards,
     bonusOnPartial: bonusOnPartial ?? this.bonusOnPartial,
     pointsExact: pointsExact ?? this.pointsExact,

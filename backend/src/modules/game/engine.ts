@@ -27,6 +27,7 @@ export type Action =
   | { type: "TIMER_EXPIRED" }
   | { type: "GRADE_TURN"; grade: Grade }
   | { type: "BONUS_DECISION"; teamId: string; attempt: boolean }
+  | { type: "BONUS_EXPIRED" }
   | { type: "GRADE_BONUS"; approved: boolean }
   | { type: "STEAL"; teamId: string }
   | { type: "GRADE_STEAL"; approved: boolean }
@@ -367,14 +368,25 @@ export function apply(match: Match, action: Action, now: Date): Result {
       activeTeam.score += (turn.hostGrade === "YES" ? s.pointsExact : s.pointsPartial);
       const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
       m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
+      if (bonus) turn.timerEndsAt = new Date(now.getTime() + s.bonusDecisionSeconds * 1000);
       return { ok: true, match: m };
     }
 
     case "BONUS_DECISION":
       if (!expect("BONUS_DECISION") || !turn || !activeTeam) return wrongState();
       if (activeTeam.teamId !== action.teamId) return notYourTurn();
-      turn.bonusAttempted = action.attempt;
-      m.status = action.attempt ? "HOST_BONUS_GRADING" : "TURN_SUMMARY";
+      // Una decisión que llega tras vencer el tiempo (antes de BONUS_EXPIRED) cuenta como pasar.
+      turn.bonusAttempted = action.attempt && (!turn.timerEndsAt || now.getTime() < turn.timerEndsAt.getTime());
+      turn.timerEndsAt = null;
+      m.status = turn.bonusAttempted ? "HOST_BONUS_GRADING" : "TURN_SUMMARY";
+      return { ok: true, match: m };
+
+    case "BONUS_EXPIRED":
+      if (!expect("BONUS_DECISION") || !turn?.timerEndsAt) return wrongState();
+      if (now.getTime() + 100 < turn.timerEndsAt.getTime()) return fail("TIMER_NOT_EXPIRED", "El tiempo aún no termina");
+      turn.bonusAttempted = false;
+      turn.timerEndsAt = null;
+      m.status = "TURN_SUMMARY";
       return { ok: true, match: m };
 
     case "GRADE_BONUS":

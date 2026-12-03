@@ -26,6 +26,8 @@
  *    (TURN_GUESSING_TIMER). Falla (NO, timer, colocación incorrecta) ⇒ `pointsTriviaFail`. host:next_turn vale en TRIVIA_BUZZ.
  *  - Skip: `Team.skips` son fichas (se gana 1 con grade YES o robo aprobado); con ficha no hay penalización.
  *  - Mazo: cada canción del deck lleva `ownerTeamIds` (solo servidor; nunca sale por sanitize ni pasa a Turn.track).
+ *  - BONUS_DECISION tiene cuenta atrás (`timerEndsAt` = ahora + `bonusDecisionSeconds`); al vencer el servidor pasa
+ *    solo (BONUS_EXPIRED ⇒ TURN_SUMMARY sin intento de bono).
  *  - Victoria (NEXT_TURN): `winCondition` BOTH | POINTS | CARDS con `targetPoints` y `targetTimelineLength`.
  */
 import { z } from "zod";
@@ -48,6 +50,8 @@ export type Grade = "YES" | "PARTIAL" | "NO";
 export const settingsObject = z.object({
   targetTimelineLength: z.int().min(2).max(50).default(10),
   turnTimerSeconds: z.int().min(10).max(300).default(30),
+  /** Segundos que tiene el equipo para decidir si intenta el bono de álbum; al vencer, pasa. */
+  bonusDecisionSeconds: z.int().min(3).max(60).default(10),
   initialCards: z.int().min(0).max(3).default(0),
   bonusOnPartial: z.boolean().default(false),
   pointsExact: z.int().min(0).max(1000).default(100),

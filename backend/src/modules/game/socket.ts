@@ -85,7 +85,8 @@ export function createGameServer(io: Server) {
   }
 
   /**
-   * Un solo timer por sala según el estado: TURN_GUESSING_TIMER → TIMER_EXPIRED; STEAL_WINDOW → STEAL_EXPIRED.
+   * Un solo timer por sala según el estado: TURN_GUESSING_TIMER → TIMER_EXPIRED; STEAL_WINDOW → STEAL_EXPIRED;
+   * BONUS_DECISION → BONUS_EXPIRED.
    * Se llama tras cada mutación, así que cualquier cambio de estado (steal a tiempo, grade...) limpia el timer previo.
    */
   function syncTimer(m: Match) {
@@ -93,8 +94,12 @@ export function createGameServer(io: Server) {
     timers.delete(m.roomCode);
     const endsAt = m.currentTurn?.timerEndsAt;
     if (!endsAt) return;
-    const expire: Action | null =
-      m.status === "TURN_GUESSING_TIMER" ? { type: "TIMER_EXPIRED" } : m.status === "STEAL_WINDOW" ? { type: "STEAL_EXPIRED" } : null;
+    const expiry: Partial<Record<Match["status"], Action>> = {
+      TURN_GUESSING_TIMER: { type: "TIMER_EXPIRED" },
+      STEAL_WINDOW: { type: "STEAL_EXPIRED" },
+      BONUS_DECISION: { type: "BONUS_EXPIRED" },
+    };
+    const expire = expiry[m.status];
     if (!expire) return;
     const delay = Math.max(0, endsAt.getTime() - Date.now());
     timers.set(
@@ -300,11 +305,11 @@ export function createGameServer(io: Server) {
   return {
     /**
      * Al arrancar: nadie está conectado todavía (el apagado no escribe desconexiones) y se re-arman
-     * los timers de partidas que quedaron en TURN_GUESSING_TIMER o STEAL_WINDOW.
+     * los timers de partidas que quedaron en TURN_GUESSING_TIMER, STEAL_WINDOW o BONUS_DECISION.
      */
     async recover() {
       await matches().updateMany({}, { $set: { hostSocketId: null, "teams.$[].socketId": null } });
-      for await (const m of matches().find({ status: { $in: ["TURN_GUESSING_TIMER", "STEAL_WINDOW"] } }, { projection: { _id: 0 } })) syncTimer(m);
+      for await (const m of matches().find({ status: { $in: ["TURN_GUESSING_TIMER", "STEAL_WINDOW", "BONUS_DECISION"] } }, { projection: { _id: 0 } })) syncTimer(m);
     },
     /** Detiene timers y espera las mutaciones en curso antes de cerrar las bases. */
     async close() {

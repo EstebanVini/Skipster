@@ -113,36 +113,48 @@ class TeamGameScreen extends StatelessWidget {
             ? 'Elige dónde va en tu línea del tiempo'
             : '${active?.name ?? 'Otro equipo'} está colocando la canción…',
       ),
-      MatchStatus.bonusDecision =>
-        isMine
-            ? Column(
-                children: [
-                  GameMessage(
-                    '¡Bono! Adivina el álbum: +${s.settings.pointsBonusWin} si aciertas, '
-                    '${s.settings.pointsBonusFail} si fallas. Conservas la carta.',
-                  ),
-                  const SizedBox(height: 12),
-                  GameButton(
-                    label: 'Adivinar Álbum',
-                    icon: Icons.album,
-                    color: Brand.electricCyan,
-                    filled: true,
-                    chevrons: true,
-                    onPressed: () =>
-                        send('team:bonus_decision', {'attemptBonus': true}),
-                  ),
-                  const SizedBox(height: 8),
-                  GameButton(
-                    label: 'Pasar',
-                    color: Brand.textSecondary,
-                    onPressed: () =>
-                        send('team:bonus_decision', {'attemptBonus': false}),
-                  ),
-                ],
-              )
-            : GameMessage(
-                '${active?.name ?? 'El equipo'} decide si intenta adivinar el álbum…',
-              ),
+      MatchStatus.bonusDecision => Column(
+        children: [
+          // Solo unos segundos para decidir; al vencer el servidor pasa solo.
+          if (turn?.timerEndsAt != null) ...[
+            GameTimer(
+              endsAt: turn!.timerEndsAt!,
+              serverNow: s.serverNow,
+              totalSeconds: s.settings.bonusDecisionSeconds,
+            ),
+            const SizedBox(height: 12),
+          ],
+          isMine
+              ? Column(
+                  children: [
+                    GameMessage(
+                      '¡Bono! Adivina el álbum: +${s.settings.pointsBonusWin} si aciertas, '
+                      '${s.settings.pointsBonusFail} si fallas. Conservas la carta.',
+                    ),
+                    const SizedBox(height: 12),
+                    GameButton(
+                      label: 'Adivinar Álbum',
+                      icon: Icons.album,
+                      color: Brand.electricCyan,
+                      filled: true,
+                      chevrons: true,
+                      onPressed: () =>
+                          send('team:bonus_decision', {'attemptBonus': true}),
+                    ),
+                    const SizedBox(height: 8),
+                    GameButton(
+                      label: 'Pasar',
+                      color: Brand.textSecondary,
+                      onPressed: () =>
+                          send('team:bonus_decision', {'attemptBonus': false}),
+                    ),
+                  ],
+                )
+              : GameMessage(
+                  '${active?.name ?? 'El equipo'} decide si intenta adivinar el álbum…',
+                ),
+        ],
+      ),
       MatchStatus.hostBonusGrading => GameMessage(
         isMine
             ? 'El host califica tu respuesta del álbum…'

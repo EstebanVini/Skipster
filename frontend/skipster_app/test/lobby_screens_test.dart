@@ -53,6 +53,13 @@ class _FakeApi extends ApiClient {
   }
 }
 
+/// Desplaza la lista hasta [f] antes de tocarlo (las secciones abiertas empujan el contenido).
+Future<void> _tapVisible(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(f);
+}
+
 Future<FakeTransport> _pump(
   WidgetTester tester,
   Widget screen,
@@ -240,6 +247,8 @@ void main() {
     t.serverEmit('room:state_host', base('host'));
     await tester.pump();
 
+    await _tapVisible(tester, find.text('Objetivos y tiempo'));
+    await tester.pump(const Duration(milliseconds: 400));
     final row = find.ancestor(
       of: find.text('Segundos por turno'),
       matching: find.byType(Row),
@@ -248,7 +257,8 @@ void main() {
       find.descendant(of: row.first, matching: find.text('30')),
       findsOneWidget,
     );
-    await tester.tap(
+    await _tapVisible(
+      tester,
       find.descendant(of: row.first, matching: find.byTooltip('Más')),
     );
     await tester.pump();
@@ -272,13 +282,46 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(
+    await _tapVisible(
+      tester,
       find.descendant(of: row.first, matching: find.byTooltip('Menos')),
     );
     await tester.pump();
     expect(t.emitted.last.data, {
       'roomCode': 'SKP-1234',
       'settings': {'turnTimerSeconds': 30},
+    });
+  });
+
+  testWidgets('host: stepper del bono emite bonusDecisionSeconds', (
+    tester,
+  ) async {
+    final t = await _pump(
+      tester,
+      const HostLobbyScreen(roomCode: 'SKP-1234'),
+      hostSession,
+    );
+    t.serverConnect();
+    await tester.pump();
+    t.serverEmit('room:state_host', base('host'));
+    await tester.pump();
+    await _tapVisible(tester, find.text('Objetivos y tiempo'));
+    await tester.pump(const Duration(milliseconds: 400));
+    final row = find
+        .ancestor(
+          of: find.text('Segundos para decidir el bono'),
+          matching: find.byType(Row),
+        )
+        .first;
+    expect(find.descendant(of: row, matching: find.text('10')), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.descendant(of: row, matching: find.byTooltip('Más')),
+    );
+    await tester.pump();
+    expect(t.emitted.last.data, {
+      'roomCode': 'SKP-1234',
+      'settings': {'bonusDecisionSeconds': 11},
     });
   });
 
@@ -478,13 +521,19 @@ void main() {
     t.serverEmit('room:state_host', base('host'));
     await tester.pump();
 
+    // Las secciones de ajustes arrancan cerradas.
+    expect(find.text('Objetivo de puntos'), findsNothing);
+    expect(find.text('Trivia'), findsNothing);
+    await _tapVisible(tester, find.text('Modo de juego'));
+    await _tapVisible(tester, find.text('Objetivos y tiempo'));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Objetivo de puntos'), findsOneWidget);
     expect(find.text('Objetivo de cartas'), findsOneWidget);
-    await tester.tap(find.text('Trivia'));
+    await _tapVisible(tester, find.text('Trivia'));
     await tester.pump();
     expect((t.emitted.last.data! as Map)['settings'], {'gameMode': 'TRIVIA'});
 
-    await tester.tap(find.text('Solo puntos'));
+    await _tapVisible(tester, find.text('Solo puntos'));
     await tester.pump();
     expect((t.emitted.last.data! as Map)['settings'], {
       'winCondition': 'POINTS',
@@ -512,7 +561,7 @@ void main() {
           .first,
       matching: find.byTooltip('Más'),
     );
-    await tester.tap(plus);
+    await _tapVisible(tester, plus);
     await tester.pump();
     expect((t.emitted.last.data! as Map)['settings'], {'targetPoints': 1050});
   });
@@ -618,5 +667,50 @@ void main() {
     );
     expect(find.text('Ajustes de la partida'), findsNothing);
     expect(find.text('CREAR PARTIDA'), findsOneWidget);
+    expect(find.text('Partida en curso'), findsNothing);
+  });
+
+  testWidgets('home: ofrece volver a la partida guardada y permite olvidarla', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 2400);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore(await SharedPreferences.getInstance());
+    await store.save(hostSession);
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
+        GoRoute(
+          path: '/host/:roomCode',
+          builder: (_, st) => Text('host ${st.pathParameters['roomCode']}'),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sessionStoreProvider.overrideWithValue(store)],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Partida en curso'), findsOneWidget);
+    expect(find.text('SKP-1234 · Host'), findsOneWidget);
+
+    await tester.tap(find.text('Volver'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('host SKP-1234'), findsOneWidget);
+
+    router.go('/');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.byTooltip('Olvidar'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.widgetWithText(FilledButton, 'Olvidar'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Partida en curso'), findsNothing);
+    expect(store.read(SessionRole.host, 'SKP-1234'), isNull);
   });
 }

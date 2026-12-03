@@ -88,7 +88,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// Vuelve a una partida guardada en este dispositivo (tras cerrar la app o el navegador).
+  /// Si la sala ya no existe, el socket lo detecta, borra la sesión y regresa aquí.
+  void _resume(Session s) => context.go(
+    s.role == SessionRole.host ? '/host/${s.roomCode}' : '/play/${s.roomCode}',
+  );
+
+  Future<void> _forget(Session s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Olvidar la sala ${s.roomCode}?'),
+        content: Text(
+          s.role == SessionRole.host
+              ? 'Ya no podrás controlar esa partida desde este dispositivo.'
+              : 'Tu equipo ya no podrá volver a entrar desde este dispositivo.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(minimumSize: const Size(96, 44)),
+            child: const Text('Olvidar'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(sessionStoreProvider).clear(s.role, s.roomCode);
+    if (mounted) setState(() {});
+  }
+
   Widget _content(ThemeData theme) {
+    final saved = ref.read(sessionStoreProvider).all();
     return ResponsiveBody(
       children: [
         const SizedBox(height: 8),
@@ -96,6 +131,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         const SizedBox(height: 12),
         const FxEnter(index: 3, child: FxTurntable()),
         const SizedBox(height: 20),
+        if (saved.isNotEmpty) ...[
+          FxEnter(
+            index: 4,
+            child: _SavedSessions(
+              sessions: saved,
+              onResume: _busy ? null : _resume,
+              onForget: _busy ? null : _forget,
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         const SizedBox(height: 12),
         FxEnter(
           index: 5,
@@ -140,6 +186,70 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         const SizedBox(height: 16),
       ],
+    );
+  }
+}
+
+/// Partidas guardadas en este dispositivo a las que se puede volver.
+class _SavedSessions extends StatelessWidget {
+  const _SavedSessions({
+    required this.sessions,
+    required this.onResume,
+    required this.onForget,
+  });
+
+  final List<Session> sessions;
+  final void Function(Session)? onResume;
+  final void Function(Session)? onForget;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
+      decoration: BoxDecoration(
+        color: Brand.surface,
+        borderRadius: BorderRadius.circular(Brand.radiusM),
+        border: Border.all(
+          color: Brand.electricCyan,
+          width: Brand.neonBorderWidth,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            sessions.length == 1 ? 'Partida en curso' : 'Partidas en curso',
+            style: theme.textTheme.titleMedium,
+          ),
+          for (final s in sessions)
+            Row(
+              children: [
+                Icon(
+                  s.role == SessionRole.host ? Icons.mic : Icons.groups,
+                  color: Brand.neonYellow,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${s.roomCode} · '
+                    '${s.role == SessionRole.host ? 'Host' : 'Equipo'}',
+                    style: theme.textTheme.bodyLarge,
+                  ),
+                ),
+                FilledButton(
+                  onPressed: onResume == null ? null : () => onResume!(s),
+                  child: const Text('Volver'),
+                ),
+                IconButton(
+                  tooltip: 'Olvidar',
+                  icon: const Icon(Icons.close),
+                  onPressed: onForget == null ? null : () => onForget!(s),
+                ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }
