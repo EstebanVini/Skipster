@@ -1,88 +1,90 @@
 # Skipster
 
-**Español** · [English](README.en.md)
+[Español](README.md) · **English**
 
-**Skipster** es un juego multijugador de trivia musical en tiempo real. Se juega con las playlists públicas de Spotify de los propios jugadores: un **Host** (el DJ) pone las canciones y los **equipos** tienen que adivinar título y artista, y luego colocar cada canción en su **línea del tiempo** según su año de lanzamiento. Gana el equipo que primero llega al objetivo de puntos, de cartas o de ambos.
+**Skipster** is a real-time multiplayer music trivia game. It is played with the players' own public Spotify playlists: a **Host** (the DJ) plays the songs and the **teams** have to guess the title and artist, then place each song on their **timeline** by release year. The first team to reach the points goal, the cards goal or both wins.
 
-La app está hecha en Flutter: se juega desde el navegador (Flutter Web) y también compila a Android e iOS. El backend es Node.js + TypeScript y se apoya en PostgreSQL, MongoDB y Redis.
+The app is built with Flutter: it runs in the browser (Flutter Web) and also compiles to Android and iOS. The backend is Node.js + TypeScript on top of PostgreSQL, MongoDB and Redis.
 
-<p align="center"><img src="docs/readme/skipster.gif" width="300" alt="Partida de Skipster: inicio animado, colocación en la línea del tiempo con rayo neón y resultado con confeti"></p>
-
----
-
-## Índice
-
-1. [Capturas](#capturas)
-1. [Cómo se juega](#cómo-se-juega)
-2. [Arquitectura](#arquitectura)
-3. [Backend](#backend)
-4. [Frontend](#frontend)
-5. [Pipeline musical](#pipeline-musical)
-6. [Seguridad y anti-trampas](#seguridad-y-anti-trampas)
-7. [Puesta en marcha](#puesta-en-marcha)
-8. [Pruebas](#pruebas)
-9. [Despliegue en producción](#despliegue-en-producción)
-10. [Cómo está desarrollado](#cómo-está-desarrollado)
+<p align="center"><img src="docs/readme/skipster.gif" width="300" alt="A Skipster game: animated home screen, timeline placement with a neon lightning bolt and a result with confetti"></p>
 
 ---
 
-## Capturas
+## Contents
 
-| Lobby del Host | Recorrido guiado (Host) | Recorrido guiado (equipo) |
+1. [Screenshots](#screenshots)
+1. [How to play](#how-to-play)
+1. [Architecture](#architecture)
+1. [Backend](#backend)
+1. [Frontend](#frontend)
+1. [Music pipeline](#music-pipeline)
+1. [Security and anti-cheating](#security-and-anti-cheating)
+1. [Getting started](#getting-started)
+1. [Tests](#tests)
+1. [Production deployment](#production-deployment)
+1. [How it was built](#how-it-was-built)
+
+---
+
+## Screenshots
+
+The app's UI is in Spanish.
+
+| Host lobby | Guided tour (Host) | Guided tour (team) |
 | :--: | :--: | :--: |
 | <img src="play_store/captura_1_lobby_host.png" width="220"> | <img src="play_store/captura_2_recorrido_host.png" width="220"> | <img src="play_store/captura_3_recorrido_equipo.png" width="220"> |
-| **Calificar la respuesta** | **Línea del tiempo** | **Resumen del turno** |
+| **Grading the answer** | **Timeline** | **Turn summary** |
 | <img src="play_store/captura_4_calificar.png" width="220"> | <img src="play_store/captura_5_linea_del_tiempo.png" width="220"> | <img src="play_store/captura_6_resumen.png" width="220"> |
 
-**Animaciones:** al elegir el hueco en la línea del tiempo, la flecha destella un **rayo neón** y la carta cae en su lugar. Un acierto suma los puntos con un contador animado y lanza confeti; un fallo sacude la pantalla. En el inicio el fondo se mueve, el tocadiscos gira con su ecualizador y el logo entra de golpe. Todas respetan la opción "reducir movimiento" del sistema.
+**Animations:** when a team picks a slot on the timeline, the arrow flashes a **neon lightning bolt** and the card drops into place. A correct answer counts the points up and fires confetti; a miss shakes the screen. On the home screen the background moves, the turntable spins with its equalizer and the logo slams in. All of them honor the system's "reduce motion" setting.
 
-| Rayo al colocar | Acierto: puntos y confeti | Inicio |
+| Lightning on placement | Correct: points and confetti | Home |
 | :--: | :--: | :--: |
 | <img src="docs/readme/rayo_flecha.png" width="220"> | <img src="docs/readme/acierto.png" width="220"> | <img src="docs/readme/inicio.png" width="220"> |
 
 ---
 
-## Cómo se juega
+## How to play
 
 ### Roles
 
-| Rol | Qué ve y qué hace |
+| Role | What they see and do |
 | :-- | :-- |
-| **Host** | Crea la sala (código `SKP-####`), comparte el enlace `/join/:roomCode` y ajusta las reglas en el lobby. Durante la partida ve la canción completa (título, artista, álbum, año y quién aportó la playlist), la reproduce con el **reproductor oficial de Spotify incrustado** y califica las respuestas orales de los equipos. |
-| **Equipos** | Se unen con el enlace, eligen nombre (por defecto `Equipo N`), agregan jugadores y sus playlists públicas (o buscan jugadores ya registrados). En la partida ven **solo** su línea del tiempo y los controles de su turno, nunca los datos de la canción en juego. |
+| **Host** | Creates the room (code `SKP-####`), shares the `/join/:roomCode` link and sets the rules in the lobby. During the game they see the full song (title, artist, album, year and who contributed the playlist), play it with the **official embedded Spotify player** and grade the teams' spoken answers. |
+| **Teams** | Join with the link, pick a name (default `Equipo N`), add players and their public playlists (or search for already registered players). In the game they **only** see their timeline and their turn controls, never the data of the song in play. |
 
-### Flujo de un turno (modo Clásico)
+### Turn flow (Classic mode)
 
-1. El Host abre el reproductor y suena la canción.
-2. Al cerrarlo arranca un **temporizador autoritativo** (30 s por defecto) para el equipo en turno.
-3. El Host califica: **Sí** (título y artista), **Parcial** (solo uno) o **No**.
-4. Si acertó, el equipo **elige el hueco** de su línea del tiempo donde cree que va la canción. La colocación es correcta si `año_izquierda ≤ año ≤ año_derecha` (las cartas del mismo año cuentan como un solo tramo).
-5. Con **Sí** y colocación correcta, el equipo puede intentar **Puntos Extra** adivinando el álbum (el Host aprueba o rechaza). Si falla pierde puntos, pero conserva la carta.
-6. Si el equipo falla (No, se acaba el tiempo o coloca mal), se abre una **ventana de robo de 5 s**: el primer equipo que pulse **Robar** paga un costo, responde y, si el Host lo aprueba, coloca la canción en **su** línea del tiempo.
+1. The Host opens the player and the song plays.
+2. Closing it starts an **authoritative timer** (30 s by default) for the team whose turn it is.
+3. The Host grades: **Yes** (title and artist), **Partial** (only one) or **No**.
+4. If they got it right, the team **picks the slot** on their timeline where they think the song goes. The placement is correct if `left_year ≤ year ≤ right_year` (cards from the same year count as a single span).
+5. With **Yes** and a correct placement, the team can try for **Bonus Points** by guessing the album (the Host approves or rejects). If they miss they lose points but keep the card.
+6. If the team fails (No, time runs out or wrong placement), a **5 s steal window** opens: the first team to press **Steal** pays a cost, answers and, if the Host approves, places the song on **its own** timeline.
 
-Además:
+Also:
 
-- **Skip**: descarta la canción del turno (máx. 1 por turno). Gratis con una ficha de skip (se gana con cada **Sí** o robo aprobado); si no hay ficha, resta puntos.
-- **Modo Trivia**: no hay turnos asignados. Todos los equipos tienen un botón rojo **¡RESPONDER!** y el primero en pulsarlo se queda con el turno. Si falla pierde puntos y los demás pueden robar.
-- **Modos de mazo**: `MIXED` (todas las playlists mezcladas), `OWN` (cada equipo recibe canciones de sus propias playlists) e `INVERTED` (solo de las playlists de los otros equipos).
-- **Condición de victoria**: `BOTH` (puntos **y** cartas), `POINTS` o `CARDS`. En empate ganan varios equipos.
+- **Skip**: discards the turn's song (max. 1 per turn). Free with a skip token (earned with each **Yes** or approved steal); without a token it costs points.
+- **Trivia mode**: no assigned turns. Every team has a red **¡RESPONDER!** (answer) button and the first to press it takes the turn. If they miss they lose points and the others can steal.
+- **Deck modes**: `MIXED` (all playlists shuffled together), `OWN` (each team gets songs from its own playlists) and `INVERTED` (only from the other teams' playlists).
+- **Win condition**: `BOTH` (points **and** cards), `POINTS` or `CARDS`. Ties produce several winners.
 
-Todos los puntajes y objetivos se configuran en el lobby. Los valores por defecto están en `backend/src/modules/game/contract.ts` (`settingsObject`).
+All scores and goals are configured in the lobby. Defaults live in `backend/src/modules/game/contract.ts` (`settingsObject`).
 
-### Máquina de estados
+### State machine
 
 ```text
 LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
                             │  host:embed_closed        (Trivia: TRIVIA_BUZZ / team:buzz)
                             ▼
-                     TURN_GUESSING_TIMER ──(timer vence / NO)──────────────┐
+                     TURN_GUESSING_TIMER ──(timer expires / NO)────────────┐
                             │ host:grade_turn YES|PARTIAL                  │
                             ▼                                              ▼
-                      TEAM_PLACEMENT ──(colocación incorrecta)──► STEAL_WINDOW (5 s)
-                            │ correcta                                     │ team:steal
+                      TEAM_PLACEMENT ──(wrong placement)───────► STEAL_WINDOW (5 s)
+                            │ correct                                      │ team:steal
                             ▼                                              ▼
-                  BONUS_DECISION (solo con YES)                  HOST_STEAL_GRADING
-                            │ intenta                                      │ aprobado
+                  BONUS_DECISION (YES only)                      HOST_STEAL_GRADING
+                            │ tries                                        │ approved
                             ▼                                              ▼
                    HOST_BONUS_GRADING                              STEAL_PLACEMENT
                             │                                              │
@@ -90,219 +92,219 @@ LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
                                                   │ host:next_turn
                                     ┌─────────────┴─────────────┐
                                     ▼                           ▼
-                           siguiente turno                  GAME_OVER
+                                next turn                   GAME_OVER
 ```
 
 ---
 
-## Arquitectura
+## Architecture
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │                 FRONTEND · Flutter (Web / Android / iOS)              │
-│     Vista del Host + Spotify Embed      Vista de Equipos + Timeline   │
+│     Host view + Spotify Embed           Team view + Timeline          │
 └───────────────┬───────────────────────────────────┬──────────────────┘
                 │ HTTPS (REST)                      │ WSS (Socket.IO)
                 ▼                                   ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │                  BACKEND · Node.js + TypeScript (Fastify)             │
-│  • API REST: salas, importación de playlists, búsqueda de jugadores   │
-│  • Motor de juego puro + Socket.IO (timers autoritativos)             │
-│  • Enriquecimiento de metadatos (iTunes → Deezer) + barrido de fondo  │
-│  • Sirve también el build de Flutter Web en producción                │
+│  • REST API: rooms, playlist import, player search                    │
+│  • Pure game engine + Socket.IO (authoritative timers)                │
+│  • Metadata enrichment (iTunes → Deezer) + background sweep           │
+│  • Also serves the Flutter Web build in production                    │
 └────┬───────────────┬────────────────┬────────────────┬───────────────┘
      ▼               ▼                ▼                ▼
 ┌─────────┐   ┌────────────┐   ┌─────────────┐   ┌────────────────────┐
 │  Redis  │   │ PostgreSQL │   │   MongoDB   │   │ Cloudflare Worker  │
-│ cupos y │   │ catálogo:  │   │ partidas en │   │ lee playlists del  │
-│  rate   │   │ playlists, │   │ curso; se   │   │ embed público de   │
-│  limit  │   │ canciones, │   │ borran tras │   │ Spotify (con llave │
-│         │   │ jugadores  │   │ 15 min idle │   │ secreta)           │
+│ quotas, │   │ catalog:   │   │ live games; │   │ reads playlists    │
+│  rate   │   │ playlists, │   │ deleted     │   │ from Spotify's     │
+│  limit  │   │ tracks,    │   │ after 15    │   │ public embed (with │
+│         │   │ players    │   │ min idle    │   │ a secret key)      │
 └─────────┘   └────────────┘   └─────────────┘   └────────────────────┘
 ```
 
-### Principios
+### Principles
 
-1. **El servidor manda.** El estado, el temporizador, la validación de años y los puntajes se calculan en Node. Flutter solo dibuja el estado que recibe y envía intenciones (`team:select_slot`, `host:grade_turn`…).
-2. **Información asimétrica.** El Host y los equipos reciben vistas distintas del mismo estado. Todo sale por un único punto: `backend/src/modules/game/sanitize.ts`.
-3. **El secreto no sale del backend.** `SPOTIFY_WORKER_SECRET` y la URL del Worker solo existen en las variables de entorno del backend.
-4. **Sin OAuth ni audio propio.** Las playlists se leen con el Worker y el audio lo reproduce el embed oficial de Spotify (`open.spotify.com/embed/track/{id}`).
-5. **Lo más simple que funcione.** Los atajos deliberados quedan marcados con `// ponytail: <límite>, <cómo escalar>` para poder rastrearlos.
+1. **The server is in charge.** State, timer, year validation and scores are computed in Node. Flutter only renders the state it receives and sends intents (`team:select_slot`, `host:grade_turn`…).
+2. **Asymmetric information.** The Host and the teams receive different views of the same state. Everything goes out through a single point: `backend/src/modules/game/sanitize.ts`.
+3. **The secret never leaves the backend.** `SPOTIFY_WORKER_SECRET` and the Worker URL only exist in the backend's environment variables.
+4. **No OAuth, no own audio.** Playlists are read through the Worker and audio is played by Spotify's official embed (`open.spotify.com/embed/track/{id}`).
+5. **The simplest thing that works.** Deliberate shortcuts are marked with `// ponytail: <limit>, <how to scale>` so they can be tracked.
 
-### Por qué tres bases de datos
+### Why three databases
 
-| Almacén | Qué guarda | Por qué |
+| Store | What it holds | Why |
 | :-- | :-- | :-- |
-| **PostgreSQL 16** (Prisma) | `playlists`, `tracks`, `playlist_tracks`, `players`, `player_playlists` | Catálogo relacional que se reutiliza entre partidas; las migraciones están versionadas. |
-| **MongoDB 7** (driver oficial) | Colección `matches`: un documento por sala con equipos, líneas del tiempo, mazo y turno actual | El estado de la partida es un documento anidado que se lee y reemplaza entero en cada acción. Índice único en `roomCode`. Un barrido cada 60 s cancela las salas sin actividad en 15 min (avisa a los conectados) y un índice TTL de 24 h queda de respaldo. |
-| **Redis 7** (ioredis) | Solo contadores `ratelimit:*` (tráfico y cupos de iTunes/Deezer) | Límites de tráfico; **no guarda datos de canciones ni playlists** (se leen siempre de PostgreSQL). Sin persistencia y con comandos peligrosos deshabilitados. |
+| **PostgreSQL 16** (Prisma) | `playlists`, `tracks`, `playlist_tracks`, `players`, `player_playlists` | Relational catalog reused across games; migrations are versioned. |
+| **MongoDB 7** (official driver) | `matches` collection: one document per room with teams, timelines, deck and current turn | Game state is a nested document read and replaced whole on every action. Unique index on `roomCode`. A sweep every 60 s cancels rooms idle for 15 min (notifying connected clients) and a 24 h TTL index stays as a fallback. |
+| **Redis 7** (ioredis) | Only `ratelimit:*` counters (traffic and iTunes/Deezer quotas) | Traffic limits; **stores no song or playlist data** (always read from PostgreSQL). No persistence and dangerous commands disabled. |
 
 ---
 
 ## Backend
 
-`backend/` · Node.js ≥ 20.12 (imagen Docker con Node 22) · TypeScript `strict` · ESM.
+`backend/` · Node.js ≥ 20.12 (Docker image with Node 22) · TypeScript `strict` · ESM.
 
-| Pieza | Tecnología |
+| Piece | Technology |
 | :-- | :-- |
 | HTTP | Fastify 5 + `@fastify/cors` + `@fastify/static` |
-| Tiempo real | Socket.IO 4 |
-| Validación | Zod 4 (variables de entorno, cuerpos REST y payloads de sockets) |
+| Real time | Socket.IO 4 |
+| Validation | Zod 4 (environment variables, REST bodies and socket payloads) |
 | PostgreSQL | Prisma 6 |
-| MongoDB | `mongodb` (driver nativo) |
+| MongoDB | `mongodb` (native driver) |
 | Redis | ioredis |
-| Tests | `node:test` + `tsx` (sin framework adicional) |
+| Tests | `node:test` + `tsx` (no extra framework) |
 
-### Estructura
+### Structure
 
 ```text
 backend/
-├── prisma/                  # schema.prisma + migraciones
+├── prisma/                  # schema.prisma + migrations
 ├── src/
-│   ├── server.ts            # Arranque: conexiones, índices, recuperación de timers, barrido de fondo
-│   ├── app.ts               # Fastify, CORS, CSP, rutas, SPA estática y Socket.IO
-│   ├── config/              # env.ts (Zod) y db.ts (Prisma, Mongo, Redis, health)
-│   ├── middlewares/         # errors.ts (AppError → JSON) y rateLimit.ts (ventana fija en Redis)
+│   ├── server.ts            # Boot: connections, indexes, timer recovery, background sweep
+│   ├── app.ts               # Fastify, CORS, CSP, routes, static SPA and Socket.IO
+│   ├── config/              # env.ts (Zod) and db.ts (Prisma, Mongo, Redis, health)
+│   ├── middlewares/         # errors.ts (AppError → JSON) and rateLimit.ts (fixed window in Redis)
 │   └── modules/
 │       ├── game/
-│       │   ├── contract.ts  # Contrato congelado: tipos, ajustes y payloads de cada evento
-│       │   ├── engine.ts    # Motor PURO: apply(match, action, now) → nuevo match | error
-│       │   ├── socket.ts    # Handlers: validar → verificar rol → cola por sala → engine → guardar → emitir
-│       │   ├── sanitize.ts  # toHostView / toTeamView (lista blanca)
+│       │   ├── contract.ts  # Frozen contract: types, settings and every event's payload
+│       │   ├── engine.ts    # PURE engine: apply(match, action, now) → new match | error
+│       │   ├── socket.ts    # Handlers: validate → check role → per-room queue → engine → save → emit
+│       │   ├── sanitize.ts  # toHostView / toTeamView (allowlist)
 │       │   └── match.model.ts
 │       ├── music/           # workerClient, enrich (iTunes/Deezer), playlistService, backgroundEnrich
 │       ├── rooms/           # POST /api/rooms, GET /api/rooms/:roomCode
 │       └── players/         # GET /api/players?q=
-└── test/                    # unitarios, integración y E2E con navegadores
+└── test/                    # unit, integration and browser E2E
 ```
 
-### Diseño del motor de juego
+### Game engine design
 
-- **`engine.ts` es una función pura.** Recibe el `Match`, una `Action` (`START`, `GRADE_TURN`, `SELECT_SLOT`, `STEAL`…) y la hora, y devuelve un `Match` nuevo o `{ ok: false, code, message }`. No toca red ni base de datos, así que cada transición se prueba de forma aislada.
-- **`socket.ts` orquesta.** Cada evento se valida con Zod, se comprueba que el socket tenga el rol correcto (Host o equipo activo, con comparación de tokens en tiempo constante) y se encola **por sala**, para que dos acciones simultáneas no se pisen. Después se guarda en Mongo y se emite `room:state_host` / `room:state_team`.
-- **Respuestas por ack.** Todos los eventos responden `{ ok: true, … }` o `{ ok: false, code, message }`. `room:error` queda para avisos que nadie pidió (`KICKED`, `SESSION_REPLACED`, `ROOM_CANCELLED`).
-- **Timers autoritativos.** `timerEndsAt` se guarda en el documento y los estados incluyen `serverNow` para que el cliente corrija el desfase de reloj. Al reiniciar el servidor, `game.recover()` vuelve a armar los timers de las partidas en curso.
-- **Escala:** una sola instancia de Node (cola y timers en memoria). Para escalar habría que añadir `@socket.io/redis-adapter` y un lock en Redis.
+- **`engine.ts` is a pure function.** It takes the `Match`, an `Action` (`START`, `GRADE_TURN`, `SELECT_SLOT`, `STEAL`…) and the time, and returns a new `Match` or `{ ok: false, code, message }`. It touches no network or database, so every transition is tested in isolation.
+- **`socket.ts` orchestrates.** Each event is validated with Zod, the socket's role is checked (Host or active team, with constant-time token comparison) and it is queued **per room** so two simultaneous actions don't clobber each other. Then it is saved to Mongo and `room:state_host` / `room:state_team` are emitted.
+- **Ack responses.** Every event answers `{ ok: true, … }` or `{ ok: false, code, message }`. `room:error` is reserved for unsolicited notices (`KICKED`, `SESSION_REPLACED`, `ROOM_CANCELLED`).
+- **Authoritative timers.** `timerEndsAt` is stored in the document and states include `serverNow` so the client corrects clock skew. On restart, `game.recover()` re-arms the timers of games in progress.
+- **Scale:** a single Node instance (queue and timers in memory). Scaling out would need `@socket.io/redis-adapter` and a Redis lock.
 
-### API REST
+### REST API
 
-| Método | Ruta | Descripción |
+| Method | Route | Description |
 | :-- | :-- | :-- |
-| `GET` | `/health` | Estado de PostgreSQL, MongoDB y Redis (`503` si alguno falla). |
-| `POST` | `/api/rooms` | Crea una sala → `{ roomCode, hostToken, inviteUrl }`. |
+| `GET` | `/health` | PostgreSQL, MongoDB and Redis status (`503` if any fails). |
+| `POST` | `/api/rooms` | Creates a room → `{ roomCode, hostToken, inviteUrl }`. |
 | `GET` | `/api/rooms/:roomCode` | `{ roomCode, status, joinable, nextTeamName }`. |
 | `POST` | `/api/playlists/import` | `{ url }` → `{ id, name, owner, totalTracks, playableTracks }`. |
-| `GET` | `/api/players?q=` | Busca jugadores registrados con sus playlists (mín. 3 caracteres). |
+| `GET` | `/api/players?q=` | Searches registered players with their playlists (min. 3 characters). |
 
-### Eventos Socket.IO
+### Socket.IO events
 
-**Cliente → servidor:** `room:join_host`, `room:join_team`, `lobby:update_team`, `lobby:toggle_ready`, `host:update_settings`, `host:kick_team`, `host:cancel_room`, `game:start`, `host:embed_closed`, `team:buzz`, `team:use_skip`, `team:select_slot`, `host:grade_turn`, `team:bonus_decision`, `host:grade_bonus`, `team:steal`, `host:grade_steal`, `host:next_turn`.
+**Client → server:** `room:join_host`, `room:join_team`, `lobby:update_team`, `lobby:toggle_ready`, `host:update_settings`, `host:kick_team`, `host:cancel_room`, `game:start`, `host:embed_closed`, `team:buzz`, `team:use_skip`, `team:select_slot`, `host:grade_turn`, `team:bonus_decision`, `host:grade_bonus`, `team:steal`, `host:grade_steal`, `host:next_turn`.
 
-**Servidor → cliente:** `room:state_host` (solo al Host), `room:state_team` (a cada equipo, sanitizado) y `room:error`.
+**Server → client:** `room:state_host` (Host only), `room:state_team` (to each team, sanitized) and `room:error`.
 
-El detalle de cada payload y las diferencias con el documento original están en la cabecera de `backend/src/modules/game/contract.ts`.
+Each payload's details and the differences from the original spec are in the header of `backend/src/modules/game/contract.ts`.
 
 ---
 
 ## Frontend
 
-`frontend/skipster_app/` · Flutter (Dart ≥ 3.14) · null-safety con `strict-casts`, `strict-inference` y `strict-raw-types`.
+`frontend/skipster_app/` · Flutter (Dart ≥ 3.14) · null-safety with `strict-casts`, `strict-inference` and `strict-raw-types`.
 
-| Pieza | Paquete |
+| Piece | Package |
 | :-- | :-- |
-| Estado | `flutter_riverpod` |
-| Navegación y deep links | `go_router` |
-| Tiempo real | `socket_io_client` |
+| State | `flutter_riverpod` |
+| Navigation and deep links | `go_router` |
+| Real time | `socket_io_client` |
 | HTTP | `dio` |
-| Sesión persistente | `shared_preferences` |
-| Reproductor en móvil | `webview_flutter` |
-| Reproductor en web | `package:web` (iframe con `HtmlElementView`) |
+| Persistent session | `shared_preferences` |
+| Player on mobile | `webview_flutter` |
+| Player on web | `package:web` (iframe with `HtmlElementView`) |
 
-### Estructura
+### Structure
 
 ```text
 lib/
 ├── main.dart / app.dart
 ├── core/          # config (API_URL), router, theme/brand, api_client, socket_service, session_store, providers
-├── models/        # RoomState, TurnState, TeamInfo, RoomSettings, cartas… (fromJson manual, sin build_runner)
+├── models/        # RoomState, TurnState, TeamInfo, RoomSettings, cards… (manual fromJson, no build_runner)
 ├── features/
-│   ├── home/      # Crear partida / unirse por código
-│   ├── lobby/     # Lobby del Host (editor de ajustes) y del equipo (jugadores, playlists, buscador)
-│   ├── host/      # Consola del Host: reproductor, temporizador, calificación, robo, bono
-│   └── team/      # Línea del tiempo interactiva, skip, robo, botón de Trivia, podio final
+│   ├── home/      # Create a game / join by code
+│   ├── lobby/     # Host lobby (settings editor) and team lobby (players, playlists, search)
+│   ├── host/      # Host console: player, timer, grading, steal, bonus
+│   └── team/      # Interactive timeline, skip, steal, Trivia button, final podium
 └── shared/widgets/
-    └── spotify_embed/   # Import condicional: iframe en web, WebView en Android/iOS
+    └── spotify_embed/   # Conditional import: iframe on web, WebView on Android/iOS
 ```
 
-### Rutas
+### Routes
 
-| Ruta | Pantalla |
+| Route | Screen |
 | :-- | :-- |
-| `/` | Inicio |
-| `/host/:roomCode` | Lobby y consola del Host |
-| `/join/:roomCode` | Unirse como equipo (el enlace que comparte el Host) |
-| `/play/:roomCode` | Lobby y partida del equipo |
+| `/` | Home |
+| `/host/:roomCode` | Host lobby and console |
+| `/join/:roomCode` | Join as a team (the link the Host shares) |
+| `/play/:roomCode` | Team lobby and game |
 
-Las rutas tienen guardas: normalizan el código de sala y redirigen según la sesión guardada.
+Routes have guards: they normalize the room code and redirect based on the saved session.
 
-### Decisiones clave
+### Key decisions
 
-- **Reconexión automática.** `roomCode` + `hostToken`/`reconnectToken` se guardan en `shared_preferences` (`localStorage` en web). Si se recarga la página o se bloquea el celular, la sesión se recupera sola.
-- **Configuración sin secretos.** El cliente solo conoce `API_URL` (`--dart-define`). En web *release* sin define usa el mismo origen, porque el backend sirve la SPA.
-- **Identidad visual.** Estética neón con tipografías Montserrat e Inter empaquetadas (OFL, funcionan sin conexión), animaciones que respetan "reducir movimiento" y splash e íconos propios.
-- **Mobile-first.** Layouts responsivos. La línea del tiempo muestra flechas a los lados de cada tarjeta para elegir el hueco.
+- **Automatic reconnection.** `roomCode` + `hostToken`/`reconnectToken` are stored in `shared_preferences` (`localStorage` on web). If the page reloads or the phone locks, the session recovers by itself.
+- **Secret-free config.** The client only knows `API_URL` (`--dart-define`). In web *release* without the define it uses the same origin, because the backend serves the SPA.
+- **Visual identity.** Neon look with bundled Montserrat and Inter fonts (OFL, work offline), animations that honor "reduce motion" and custom splash and icons.
+- **Mobile-first.** Responsive layouts. The timeline shows arrows on each side of every card to pick the slot.
 
 ---
 
-## Pipeline musical
+## Music pipeline
 
-Así funciona `POST /api/playlists/import`:
+This is how `POST /api/playlists/import` works:
 
 ```text
-URL de Spotify ──regex──► playlistId
+Spotify URL ──regex──► playlistId
       │
-      ├─ 1. PostgreSQL (sincronizada < 24 h) → responde
-      └─ 2. Cloudflare Worker (X-Worker-Key) → lista de canciones
+      ├─ 1. PostgreSQL (synced < 24 h) → respond
+      └─ 2. Cloudflare Worker (X-Worker-Key) → track list
                 │
                 ▼
-      Inserta las canciones nuevas (is_playable = false) y responde (~1 s)
-      Registra al dueño de la playlist como jugador
+      Insert new tracks (is_playable = false) and respond (~1 s)
+      Register the playlist owner as a player
                 │
                 ▼
-      En segundo plano: iTunes Search API → Deezer (fallback)
-        → álbum, año de lanzamiento y portada · is_playable = tiene año válido
+      In the background: iTunes Search API → Deezer (fallback)
+        → album, release year and cover · is_playable = has a valid year
 ```
 
-- **Cuotas de proveedores.** Hay un límite global en Redis para no rebasar los límites públicos de iTunes (~20 req/min) ni de Deezer. Un fallo por límite **no** se cachea como "sin datos".
-- **Barrido de fondo.** Cada 60 s, `backgroundEnrich.ts` reintenta los metadatos de las canciones que quedaron sin año (lotes de 10, máx. 5 intentos por canción).
-- Solo las canciones con año válido entran al mazo.
-- El código del Worker está respaldado en `cloudflare/worker/index.js`. Compara la llave en tiempo constante y valida el id de la playlist.
+- **Provider quotas.** A global limit in Redis keeps requests under iTunes' (~20 req/min) and Deezer's public limits. A rate-limit failure is **not** cached as "no data".
+- **Background sweep.** Every 60 s, `backgroundEnrich.ts` retries metadata for tracks still missing a year (batches of 10, max. 5 attempts per track).
+- Only tracks with a valid year enter the deck.
+- The Worker code is backed up in `cloudflare/worker/index.js`. It compares the key in constant time and validates the playlist id.
 
 ---
 
-## Seguridad y anti-trampas
+## Security and anti-cheating
 
-- **Sanitización por rol.** `toTeamView` se arma con una lista blanca: los equipos nunca reciben tokens, `socketId`, el mazo ni la canción en juego hasta `TURN_SUMMARY`/`GAME_OVER`. Durante el bono también se ocultan el álbum, la portada y el id. Un test falla si alguno se filtra.
-- **Suplantación.** Cada evento comprueba que el emisor sea el Host o el equipo activo, con tokens UUID comparados en tiempo constante.
-- **Validación de entrada.** Zod valida las variables de entorno, los cuerpos REST y cada payload de socket. Hay límites de tamaño de cuerpo y de mensaje (16 KB).
-- **Rate limiting en Redis.** Aplica a la creación y consulta de salas, la importación de playlists, la búsqueda de jugadores y los eventos de socket. En sockets falla "abierto" para no tumbar una partida si Redis cae.
-- **Cabeceras.** CSP estricta para la SPA (solo permite `open.spotify.com` como iframe), `nosniff` y `Referrer-Policy`.
-- **Infraestructura.** Las bases solo escuchan en `127.0.0.1` en desarrollo y no se exponen al host en producción. Mongo usa un usuario de app con `readWrite` (no root) y Redis va con contraseña, sin persistencia y sin `FLUSHALL`/`CONFIG`/`DEBUG`. Para el proxy de confianza se usa `TRUST_PROXY` con una IP/CIDR, nunca `true`.
-- **Secretos.** `.env` está en `.gitignore`. Solo se versionan los `.env.example`.
+- **Per-role sanitization.** `toTeamView` is built from an allowlist: teams never receive tokens, `socketId`, the deck or the song in play until `TURN_SUMMARY`/`GAME_OVER`. During the bonus the album, cover and id are hidden too. A test fails if any of them leaks.
+- **Impersonation.** Every event checks that the sender is the Host or the active team, with UUID tokens compared in constant time.
+- **Input validation.** Zod validates environment variables, REST bodies and every socket payload. Body and message sizes are capped (16 KB).
+- **Rate limiting in Redis.** Applies to room creation and lookup, playlist import, player search and socket events. On sockets it fails "open" so a Redis outage doesn't kill a game.
+- **Headers.** Strict CSP for the SPA (only `open.spotify.com` allowed as an iframe), `nosniff` and `Referrer-Policy`.
+- **Infrastructure.** Databases only listen on `127.0.0.1` in development and are not exposed to the host in production. Mongo uses an app user with `readWrite` (not root) and Redis has a password, no persistence and no `FLUSHALL`/`CONFIG`/`DEBUG`. The trusted proxy is set with `TRUST_PROXY` to an IP/CIDR, never `true`.
+- **Secrets.** `.env` is in `.gitignore`. Only `.env.example` files are versioned.
 
 ---
 
-## Puesta en marcha
+## Getting started
 
-### Requisitos
+### Requirements
 
-- Docker y Docker Compose
-- Node.js ≥ 20.12 (recomendado 22)
-- Flutter con Dart ≥ 3.14
+- Docker and Docker Compose
+- Node.js ≥ 20.12 (22 recommended)
+- Flutter with Dart ≥ 3.14
 
-### 1. Variables de entorno
+### 1. Environment variables
 
-Copia las plantillas y rellena las contraseñas:
+Copy the templates and fill in the passwords:
 
 ```bash
 cp .env.example .env
@@ -312,15 +314,15 @@ cp .env.example .env
 cp backend/.env.example backend/.env
 ```
 
-En `backend/.env` usa las mismas contraseñas que en `.env` dentro de `DATABASE_URL`, `MONGODB_URI` y `REDIS_URL`, y define `SPOTIFY_WORKER_SECRET` (mín. 16 caracteres).
+In `backend/.env`, use the same passwords as in `.env` inside `DATABASE_URL`, `MONGODB_URI` and `REDIS_URL`, and set `SPOTIFY_WORKER_SECRET` (min. 16 characters).
 
-### 2. Bases de datos
+### 2. Databases
 
 ```bash
 docker compose up -d
 ```
 
-Levanta PostgreSQL, MongoDB y Redis con healthchecks.
+Starts PostgreSQL, MongoDB and Redis with healthchecks.
 
 ### 3. Backend
 
@@ -328,7 +330,7 @@ Levanta PostgreSQL, MongoDB y Redis con healthchecks.
 cd backend && npm install && npx prisma migrate dev && npm run dev
 ```
 
-El backend queda en `http://localhost:3001`. Comprueba que `GET /health` devuelva `ok` para las tres bases.
+The backend runs at `http://localhost:3001`. Check that `GET /health` returns `ok` for all three databases.
 
 ### 4. Frontend
 
@@ -336,75 +338,75 @@ El backend queda en `http://localhost:3001`. Comprueba que `GET /health` devuelv
 cd frontend/skipster_app && flutter pub get && flutter run -d chrome --web-port 8080
 ```
 
-`CORS_ORIGIN` del backend debe coincidir con el origen del frontend (por defecto `http://localhost:8080`). Para apuntar a otro backend usa `--dart-define=API_URL=https://...`.
+The backend's `CORS_ORIGIN` must match the frontend origin (default `http://localhost:8080`). To point to another backend use `--dart-define=API_URL=https://...`.
 
 ---
 
-## Pruebas
+## Tests
 
-| Comando | Qué cubre |
+| Command | What it covers |
 | :-- | :-- |
-| `npm test` (en `backend/`) | Unitarios: motor de juego (cada transición y caso borde), sanitización anti-trampas y pipeline musical. |
-| `npm run test:integration` | Integración contra las bases reales: partida completa por sockets, jugadores y servido estático. |
-| `npm run typecheck` | Chequeo de tipos de TypeScript. |
-| `flutter analyze && flutter test` | Análisis estático y tests de modelos, cliente HTTP, socket (con transporte falso), lobbies, pantallas de juego y línea del tiempo. |
-| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|D\|all]` | E2E con **3 navegadores** (Host + 2 equipos) contra el build web: lobby y ajustes (A), partida Clásica completa (B), partida Trivia completa (C) y sala inactiva 15 min que se cancela sola (D, requiere `MONGODB_URI`). Con `GIF=1` guarda ráfagas de capturas de las animaciones (de ahí sale el GIF de este README). |
+| `npm test` (in `backend/`) | Unit: game engine (every transition and edge case), anti-cheat sanitization and music pipeline. |
+| `npm run test:integration` | Integration against the real databases: full game over sockets, players and static serving. |
+| `npm run typecheck` | TypeScript type check. |
+| `flutter analyze && flutter test` | Static analysis and tests for models, HTTP client, socket (with a fake transport), lobbies, game screens and timeline. |
+| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|D\|all]` | E2E with **3 browsers** (Host + 2 teams) against the web build: lobby and settings (A), full Classic game (B), full Trivia game (C) and a room idle for 15 min that cancels itself (D, needs `MONGODB_URI`). With `GIF=1` it saves frame bursts of the animations (used for this README's GIF). |
 
 ---
 
-## Despliegue en producción
+## Production deployment
 
-Una sola imagen sirve el backend **y** el build de Flutter Web:
+A single image serves the backend **and** the Flutter Web build:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-- El `Dockerfile` (multi-stage) compila Flutter Web sin CDN (CanvasKit desde el propio origen), compila TypeScript, instala solo dependencias de producción y corre como usuario `node`, con healthcheck.
-- Un servicio `migrate` aplica `prisma migrate deploy` antes de arrancar el backend.
-- Las bases no publican puertos. El backend escucha en `127.0.0.1:3001` y se publica con un reverse proxy (nginx, Caddy o Cloudflare Tunnel).
-- `.env` debe definir además `SPOTIFY_WORKER_URL`, `SPOTIFY_WORKER_SECRET` y `PUBLIC_URL` (origen público, que se usa para CORS y los enlaces de invitación).
+- The multi-stage `Dockerfile` builds Flutter Web without a CDN (CanvasKit from the same origin), compiles TypeScript, installs only production dependencies and runs as the `node` user, with a healthcheck.
+- A `migrate` service runs `prisma migrate deploy` before the backend starts.
+- Databases publish no ports. The backend listens on `127.0.0.1:3001` and is exposed through a reverse proxy (nginx, Caddy or Cloudflare Tunnel).
+- `.env` must also define `SPOTIFY_WORKER_URL`, `SPOTIFY_WORKER_SECRET` and `PUBLIC_URL` (public origin, used for CORS and invite links).
 
 ---
 
-## Cómo está desarrollado
+## How it was built
 
-Skipster se construyó **fase por fase** con Claude Code, a partir de un documento maestro de contexto y planes por área:
+Skipster was built **phase by phase** with Claude Code, from a master context document and per-area plans (in Spanish):
 
-- **Fuente de verdad:** `.claude/docs/prompt_maestro_de_contexto_skipster.md`
-- **Planes:** `.claude/docs/plan_general.md`, `.claude/docs/backend/plan_backend.md`, `.claude/docs/frontend/plan_frontend.md`
-- **Registro de cambios posteriores:** `.claude/docs/cambios/` (decisiones de diseño, tareas y resultados de cada ronda)
+- **Source of truth:** `.claude/docs/prompt_maestro_de_contexto_skipster.md`
+- **Plans:** `.claude/docs/plan_general.md`, `.claude/docs/backend/plan_backend.md`, `.claude/docs/frontend/plan_frontend.md`
+- **Later change log:** `.claude/docs/cambios/` (design decisions, tasks and results of each round)
 
-### Fases
+### Phases
 
-| Fase | Contenido |
+| Phase | Content |
 | :-- | :-- |
-| 0 | Infraestructura: Docker Compose, esqueletos de backend y Flutter, `/health` |
-| 1 | Pipeline musical: Worker, enriquecimiento iTunes/Deezer en segundo plano |
-| 2 | Motor de juego, sockets, sanitización y timers (el contrato queda congelado aquí) |
-| 3 | Frontend: router, socket con reconexión, Home y lobbies |
-| 4 | Frontend: reproductor de Spotify, consola del Host, línea del tiempo, skip, bono y podio |
-| 5 | Resiliencia, E2E, endurecimiento, imagen de producción e identidad de marca |
-| Cambios 1–3 | Robo de puntos, modo Trivia, modos de mazo, objetivos, fichas de skip, jugadores registrados y rediseño visual |
+| 0 | Infrastructure: Docker Compose, backend and Flutter skeletons, `/health` |
+| 1 | Music pipeline: Worker, background iTunes/Deezer enrichment |
+| 2 | Game engine, sockets, sanitization and timers (the contract is frozen here) |
+| 3 | Frontend: router, socket with reconnection, Home and lobbies |
+| 4 | Frontend: Spotify player, Host console, timeline, skip, bonus and podium |
+| 5 | Resilience, E2E, hardening, production image and brand identity |
+| Changes 1–3 | Point steals, Trivia mode, deck modes, goals, skip tokens, registered players and visual redesign |
 
-Al congelar el contrato de Socket.IO al inicio de la Fase 2, el frontend pudo avanzar en paralelo con el motor.
+Freezing the Socket.IO contract at the start of Phase 2 let the frontend move forward in parallel with the engine.
 
-### Agentes y gate de calidad
+### Agents and quality gate
 
-Cada tarea la construye un agente especializado (`.claude/agents/`): `typescript-pro`, `node-specialist`, `websocket-engineer`, `flutter-expert`, `docker-expert`, `postgres-pro`, etc. Antes de cerrar cada fase pasa por el mismo **gate**:
+Each task is built by a specialized agent (`.claude/agents/`): `typescript-pro`, `node-specialist`, `websocket-engineer`, `flutter-expert`, `docker-expert`, `postgres-pro`, etc. Before closing each phase it goes through the same **gate**:
 
-1. Tests y análisis estático en verde.
-2. `code-reviewer` + `silent-failure-hunter` (en paralelo).
-3. `type-design-analyzer` si hay tipos nuevos.
-4. `/ponytail-review`: borrar lo que sobra.
-5. `security-auditor` si se tocan secretos, sockets o entrada externa.
-6. `/ponytail-debt`: inventario de los atajos deliberados.
+1. Tests and static analysis green.
+2. `code-reviewer` + `silent-failure-hunter` (in parallel).
+3. `type-design-analyzer` if there are new types.
+4. `/ponytail-review`: delete what's not needed.
+5. `security-auditor` if secrets, sockets or external input are touched.
+6. `/ponytail-debt`: inventory of deliberate shortcuts.
 
-Las skills del proyecto (`.claude/skills/`) cubren Flutter, Dart, MongoDB, Redis y la filosofía *ponytail* (lo más simple que funcione).
+The project's skills (`.claude/skills/`) cover Flutter, Dart, MongoDB, Redis and the *ponytail* philosophy (the simplest thing that works).
 
-### Convenciones
+### Conventions
 
-- Documentación y comentarios en **español**; código, variables, endpoints y eventos en **inglés**.
-- TypeScript con `strict: true`; Dart con null-safety y análisis estricto.
-- Todo estado que sale por Socket.IO pasa por `sanitize.ts`.
-- `SPOTIFY_WORKER_SECRET` y la URL del Worker nunca aparecen en Flutter.
+- Documentation and comments in **Spanish**; code, variables, endpoints and events in **English**.
+- TypeScript with `strict: true`; Dart with null-safety and strict analysis.
+- All state sent over Socket.IO goes through `sanitize.ts`.
+- `SPOTIFY_WORKER_SECRET` and the Worker URL never appear in Flutter.
