@@ -9,7 +9,8 @@ const run=k=>ONLY==='ALL'||ONLY===k;
 const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
 const errs=[];
 async function open(url,tag,w=430){
-  const ctx=await b.newContext({viewport:{width:w,height:900}});
+  // STORE=1: capturas en alta resolución (×2.5) para la ficha de Play Store.
+  const ctx=await b.newContext(process.env.STORE==='1'?{viewport:{width:w,height:900},deviceScaleFactor:2.5}:{viewport:{width:w,height:900}});
   const p=await ctx.newPage(); p.tag=tag;
   p.on('console',m=>{if(m.type()==='error')errs.push(tag+': '+m.text())});
   p.on('pageerror',e=>errs.push(tag+' PAGEERR: '+e.message));
@@ -140,7 +141,7 @@ async function game(mode){
   const T=mode==='TRIVIA', P=T?'C':'B';
   const host=await open(URL+'/','host'+mode);
   const code=await createRoom(host);
-  const SECS=T?10:20; // Clásica: margen para el paso guiado + calificar antes de que venza
+  const SECS=T?10:(process.env.STORE==='1'?30:20); // Clásica: margen para el paso guiado + calificar antes de que venza
   await setupSettings(host,{trivia:T,cards:T?2:3,secs:SECS});
   if(!T){ await host.getByRole('switch',{name:/Pasar el host/}).click(); await sleep(800); check(P+' lobby: switch "Pasar el host" activado', /Pasar el host[^\n]*\[checked\]|checked[^\n]*Pasar el host/.test(await bodyOf(host))); } // Clásica: sin host fijo
   const lob=await bodyOf(host);
@@ -175,7 +176,8 @@ async function game(mode){
       const paused=pi===0&&/empiezan a correr/.test(gb);
       if(paused) ctx.pausedN=(ctx.pausedN||0)+1;
       if(paused&&!ctx.pauseChecked) check(P+' recorrido: el timer del host no corre mientras ve el paso', !/\b\d{1,2}s\b/.test(hb0));
-      await pg.getByRole('button',{name:'Entendido'}).first().click({force:true}); guided=true; await sleep(600);
+      // El paso puede cerrarse solo si el juego avanzó mientras tanto.
+      await pg.getByRole('button',{name:'Entendido'}).first().click({force:true,timeout:3000}).catch(()=>{}); guided=true; await sleep(600);
       if(paused&&!ctx.pauseChecked){ ctx.pauseChecked=true; check(P+' recorrido: «Entendido» arranca el timer', /\b\d{1,2}s\b/.test(await bodyOf(host))); }
     }
     if(guided) continue;
