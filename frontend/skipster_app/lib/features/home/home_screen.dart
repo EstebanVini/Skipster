@@ -238,6 +238,8 @@ class _SavedSessions extends StatelessWidget {
                   ),
                 ),
                 FilledButton(
+                  // El tema usa ancho mínimo infinito; en un Row aplastaba el texto.
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                   onPressed: onResume == null ? null : () => onResume!(s),
                   child: const Text('Volver'),
                 ),

@@ -9,6 +9,7 @@ import 'package:skipster_app/features/home/home_screen.dart';
 import 'package:skipster_app/features/lobby/join_screen.dart';
 import 'package:skipster_app/core/providers.dart';
 import 'package:skipster_app/core/session_store.dart';
+import 'package:skipster_app/core/theme.dart';
 import 'package:skipster_app/models/models.dart';
 import 'package:skipster_app/features/lobby/host_lobby_screen.dart';
 import 'package:skipster_app/features/lobby/team_lobby_screen.dart';
@@ -681,7 +682,7 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.physicalSize = const Size(400, 2400); // ancho de teléfono
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final store = SessionStore(await SharedPreferences.getInstance());
@@ -698,12 +699,18 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sessionStoreProvider.overrideWithValue(store)],
-        child: MaterialApp.router(routerConfig: router),
+        // Con el tema real: sus botones tienen ancho mínimo infinito.
+        child: MaterialApp.router(theme: buildTheme(), routerConfig: router),
       ),
     );
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('Partida en curso'), findsOneWidget);
     expect(find.text('SKP-1234 · Host'), findsOneWidget);
+    // Regresión: el botón aplastaba el código a una columna de una letra.
+    expect(
+      tester.getSize(find.text('SKP-1234 · Host')).width,
+      greaterThan(100),
+    );
 
     await tester.tap(find.text('Volver'));
     await tester.pump();

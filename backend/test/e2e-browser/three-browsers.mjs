@@ -130,6 +130,15 @@ if(run('A')){
   await t1.getByText('skipss43').first().click(); await sleep(2500);
   const after=await bodyOf(t1);
   check('A5 al elegirlo se agrega el jugador con todas sus playlists', /100 canciones/.test(after)&&/15 canciones/.test(after));
+  // Bug cambios 7: salir a inicio con la partida guardada dejaba la tarjeta en una columna de una letra.
+  // Mismo navegador del host (la sesión vive en su localStorage): sale a inicio y vuelve.
+  const hh=h; await hh.goto(URL+'/'); await hh.waitForSelector('flt-semantics-placeholder',{state:'attached',timeout:30000});
+  for(let i=0;i<10;i++){ await hh.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await hh.waitForTimeout(700); if(await hh.locator('flt-semantics').count()>0) break; }
+  await sleep(1500);
+  const card=await hh.getByRole('group',{name:new RegExp('Partida en curso '+code+' · Host')}).first().boundingBox().catch(()=>null);
+  check('A6 inicio: tarjeta "Partida en curso" compacta (con el bug medía >1000 px de alto)', !!card && card.height<200);
+  await hh.getByRole('button',{name:'Volver'}).first().click(); await sleep(2500);
+  check('A6 "Volver" regresa al lobby del host', hh.url().endsWith('/host/'+code) && /Recorrido guiado/.test(await bodyOf(hh)));
   await (await reveal(h,'button',/Cancelar sala/)).click(); await sleep(800);
   await h.getByRole('alertdialog').getByRole('button',{name:'Cancelar sala'}).click(); await sleep(2500);
   check('A cancelar: host vuelve a inicio', new globalThis.URL(h.url()).pathname==='/');

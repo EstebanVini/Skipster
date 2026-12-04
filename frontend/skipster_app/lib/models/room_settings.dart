@@ -89,7 +89,17 @@ final class RoomSettings {
   /// El celular del host pasa entre equipos: oculta la canción al iniciar cada turno.
   final bool passHost;
 
+  /// Los campos que falten toman su default: un servidor de otra versión
+  /// (campo nuevo o quitado) no debe romper todo el estado de la sala.
   factory RoomSettings.fromJson(Object? json) => switch (json) {
+    Map<String, Object?> m => RoomSettings._parse({
+      ...const RoomSettings().toJson(),
+      ...m,
+    }),
+    _ => throw FormatException('Invalid settings', json),
+  };
+
+  static RoomSettings _parse(Map<String, Object?> json) => switch (json) {
     {
       'gameMode': Object? gameMode,
       'deckMode': Object? deckMode,

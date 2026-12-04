@@ -28,7 +28,10 @@ after(async () => {
 });
 
 test("sirve archivos, rutas de go_router devuelven index.html y /api sigue en JSON", async () => {
-  assert.equal(await (await fetch(`${base}/main.dart.js`)).text(), "console.log(1)");
+  const js = await fetch(`${base}/main.dart.js`);
+  assert.equal(await js.text(), "console.log(1)");
+  // Sin hash en el nombre: tras un despliegue el navegador debe revalidar, no usar el JS viejo.
+  assert.equal(js.headers.get("cache-control"), "no-cache");
   for (const route of ["/", "/join/SKP-1234", "/host/SKP-1234"]) {
     const res = await fetch(`${base}${route}`);
     assert.equal(res.status, 200, route);

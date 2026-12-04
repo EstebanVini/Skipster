@@ -51,6 +51,10 @@ export async function buildApp() {
       reply.header("Content-Security-Policy", CSP);
       reply.header("X-Content-Type-Options", "nosniff");
       reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+      // main.dart.js no lleva hash en el nombre: sin esto el navegador/Cloudflare guardan la versión
+      // anterior hasta 4 h tras un despliegue y el cliente viejo no entiende al servidor nuevo.
+      // Revalidar con ETag cuesta un 304.
+      reply.header("Cache-Control", "no-cache");
     });
     // SPA: rutas de go_router (/host/..., /join/...) devuelven index.html; /api y /socket.io siguen dando 404 JSON.
     app.setNotFoundHandler((req, reply) => {

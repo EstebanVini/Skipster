@@ -9,7 +9,7 @@
 | App o juego | Juego · Categoría: **Trivia** |
 | Gratis o de pago | Gratis |
 | Paquete (applicationId) | `dev.skipster.skipster_app` (no se puede cambiar tras publicar) |
-| Versión | 1.0.0 (código 1) |
+| Versión | 1.0.1 (código 2) |
 | Política de privacidad | https://skipster.eviniegra.qzz.io/privacy.html |
 | Sitio web | https://skipster.eviniegra.qzz.io |
 

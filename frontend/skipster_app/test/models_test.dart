@@ -43,6 +43,18 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('otra versión del servidor: faltan o sobran campos', () {
+      // Regresión "Invalid settings": cliente y servidor de versiones distintas.
+      final r = RoomSettings.fromJson(
+        {...settings(), 'pointsStealCost': 25}
+          ..remove('guidedTour')
+          ..remove('pointsExact'),
+      );
+      expect(r.guidedTour, isTrue);
+      expect(r.pointsExact, const RoomSettings().pointsExact);
+      expect(() => RoomSettings.fromJson(null), throwsFormatException);
+    });
   });
 
   group('HostState', () {
@@ -115,8 +127,9 @@ void main() {
 
     test('rechaza ajustes, equipos o cartas incompletos', () {
       expect(
-        () =>
-            HostState.fromJson(base('host')..['settings'] = {'pointsExact': 1}),
+        () => HostState.fromJson(
+          base('host')..['settings'] = {'pointsExact': 'x'},
+        ),
         throwsFormatException,
       );
       final noName = team()..remove('name');
