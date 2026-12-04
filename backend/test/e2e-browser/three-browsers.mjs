@@ -24,6 +24,7 @@ const snap=async(p,n)=>{await p.screenshot({path:'shot-'+n+'.png'});};
 const vis=async(p,role,name)=>p.getByRole(role,{name}).first().isVisible().catch(()=>false);
 const results=[]; const check=(name,ok)=>{results.push((ok?'PASS ':'FAIL ')+name);};
 const log=[];
+const coinsOf=body=>{const m=body.match(/Fichas de skip: (\d+), usadas (\d+)/);return m?[+m[1],+m[2]]:null;}; // fichas propias [tiene, usadas]
 const scoreOf=(body,name)=>{const m=body.match(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[^\\n]*?(-?\\d+) pts'));return m?+m[1]:null;};
 
 async function createRoom(host){ // CREAR PARTIDA directo (sin ajustes en Home)
@@ -43,7 +44,12 @@ async function step(host,label,btn,times){
   }
 }
 const chip=(host,name)=>host.getByRole('checkbox',{name,exact:true});
+// Las secciones de ajustes vienen plegadas: se abren antes de tocar sus controles.
+async function openSections(host){
+  for(const sec of ['Modo de juego','Objetivos y tiempo']){await host.getByRole('button',{name:new RegExp(sec)}).first().click();await sleep(700);}
+}
 async function setupSettings(host,{trivia=false,cards=3,secs=10}){
+  await openSections(host);
   if(trivia){await chip(host,'Trivia').click();await sleep(500);}
   await chip(host,'Solo cartas').click();await sleep(500);
   await step(host,'Objetivo de cartas','Menos',10-cards);
@@ -83,6 +89,7 @@ if(run('A')){
   check('A1 home sin ajustes (CREAR PARTIDA directo)', !/Ajustes de la partida/.test(home) && /CREAR PARTIDA/.test(home));
   const code=await createRoom(h);
   check('A1 crear partida lleva al lobby del host', /^SKP-\d{4}$/.test(code));
+  await openSections(h);
   let lob=await bodyOf(h);
   check('A2 lobby host muestra ajustes (modo, victoria, objetivos, segundos)', /Condición de victoria/.test(lob)&&/Objetivo de puntos 1000/.test(lob)&&/Objetivo de cartas 10/.test(lob)&&/Segundos por turno 30/.test(lob));
   await chip(h,'Solo puntos').click(); await sleep(600); await step(h,'Objetivo de puntos','Menos',1); await sleep(500);
@@ -172,13 +179,14 @@ async function game(mode){
       }
       check(P+' t'+turn+': el equipo activo no ve el botón de robar', !(await vis(at,'button',/ROBAR/i)));
       check(P+' t'+turn+': ventana de robo oculta el año a los equipos', !/Año: \d{4}/.test(bo));
-      const steal=other.getByRole('button',{name:/ROBAR PUNTOS/i}).first();
+      const steal=other.getByRole('button',{name:/ROBAR/i}).first();
+      const coins=coinsOf(bo);
       const sc=scoreOf(bo,NM[1-active]);
       const wantExpire=!T&&turn===4&&!ctx.expiryDone;
       const wantSteal=!T&&(turn===3||turn===6);
-      if(sc!==null&&sc<25&&!ctx.unaffordDone){
+      if(coins&&coins[0]===0&&!ctx.unaffordDone){
         ctx.unaffordDone=true;
-        check(P+' sin puntos suficientes: botón de robo deshabilitado y aviso', /ROBAR PUNTOS[^\n]*\[disabled\]/.test(bo)&&/No te alcanzan los puntos/.test(bo)&&/ROBAR PUNTOS! \(−25 pts\)/.test(bo));
+        check(P+' sin fichas: botón de robo deshabilitado y aviso', /ROBAR! \(−1 ficha\)[^\n]*\[disabled\]/.test(bo)&&/Necesitas una ficha de skip para robar/.test(bo));
       }
       if(wantExpire){
         ctx.expiryDone=true; const t0=Date.now();
@@ -189,8 +197,8 @@ async function game(mode){
       }
       if(wantSteal){
         const before=sc; await steal.click({force:true,timeout:3000}); await sleep(1500);
-        const bn=await bodyOf(other), sc2=scoreOf(bn,NM[1-active]);
-        check(P+' t'+turn+': robar descuenta el costo (25): '+before+' → '+sc2, before!==null&&sc2===before-25);
+        const bn=await bodyOf(other), sc2=scoreOf(bn,NM[1-active]), coins2=coinsOf(bn);
+        check(P+' t'+turn+': robar gasta 1 ficha y no puntos: fichas '+JSON.stringify(coins)+' → '+JSON.stringify(coins2)+', pts '+before+' → '+sc2, coins&&coins2&&coins2[0]===coins[0]-1&&coins2[1]===coins[1]+1&&sc2===before);
         await shot(host,'steal-grading'); await shot(other,'stealing');
         const approve=turn===3; ctx.stealN++;
         const cardsBefore=(await bodyOf(other)).match(/(\d+)\/\d+ cartas/g);
@@ -203,7 +211,7 @@ async function game(mode){
           check(P+' robo aprobado: el equipo original no coloca', !(await vis(at,'button',/Colocar aquí/))&&/colocando la carta robada/.test(await bodyOf(at)));
         } else {
           const sc3=scoreOf(await bodyOf(other),NM[1-active]);
-          check(P+' robo rechazado: ladrón pierde costo + penalización (→ '+sc3+')', sc3!==null&&before!==null&&sc3===before-25-25);
+          check(P+' robo rechazado: ladrón solo pierde la penalización (→ '+sc3+')', sc3!==null&&before!==null&&sc3===before-25);
         }
         continue;
       }
@@ -214,12 +222,13 @@ async function game(mode){
       const ym=bh.match(/Año: (\d{4})/);
       if(ym) ctx.year=+ym[1];
       if(!T&&!ctx.skipDone&&turn===4){ // el equipo con ficha (ganó "Sí" en t2) usa skip gratis
-        const sk=at.getByRole('button',{name:/Skip gratis/});
+        const sk=at.getByRole('button',{name:/Skip \(usa 1 ficha\)/});
         if(await sk.isVisible().catch(()=>false)){
           const b0=await bodyOf(at);
           await sk.click(); ctx.skipDone=true; log.push('t4: skip con ficha'); await sleep(1800);
           const b1=await bodyOf(at);
-          check(P+' skip con ficha (ganada con "Sí"): sin penalización y ficha consumida', +(b0.match(/Fichas de skip: (\d+)/)?.[1]??-1)>0&&+(b1.match(/Fichas de skip: (\d+)/)?.[1]??-9)===+(b0.match(/Fichas de skip: (\d+)/)?.[1]??-1)-1&&scoreOf(b1,NM[active])===scoreOf(b0,NM[active]));
+          const c0=coinsOf(b0), c1=coinsOf(b1);
+          check(P+' skip con ficha: sin penalización, ficha consumida y contada como usada '+JSON.stringify(c0)+' → '+JSON.stringify(c1), c0&&c1&&c0[0]>0&&c1[0]===c0[0]-1&&c1[1]===c0[1]+1&&scoreOf(b1,NM[active])===scoreOf(b0,NM[active]));
           continue;
         } else { check(P+' t4: el equipo con "Sí" previo tiene ficha de skip', false); ctx.skipDone=true; }
       }
@@ -256,13 +265,13 @@ async function game(mode){
         check(P+' ronda '+ctx.buzzN+': el otro equipo ve que no es su turno', new RegExp('Turno de '+NM[first]).test(await bodyOf(teams[1-first])));
         check(P+' ronda '+ctx.buzzN+': el modal del host se cierra solo y aparece la calificación', await vis(host,'button','Sí')&&(await host.locator('iframe').count())===0);
         if(ctx.rounds===4){ // quien tiene el turno y una ficha usa skip: conserva el turno y los demás no pueden pulsar
-          const sk=teams[first].getByRole('button',{name:/Skip gratis/});
+          const sk=teams[first].getByRole('button',{name:/Skip \(usa 1 ficha\)/});
           if(await sk.isVisible().catch(()=>false)){
             await sk.click(); await sleep(1800);
             const hb2=await bodyOf(host);
             check(P+' skip en Trivia conserva el turno de '+NM[first], new RegExp('Turno \\d+: '+NM[first]).test(hb2)&&(await vis(host,'button','Reproducir canción'))&&!(await vis(teams[1-first],'button',/RESPONDER/)));
             ctx.skipKeep=true;
-          } else check(P+' skip en Trivia: el equipo con ficha ve "Skip gratis"', false);
+          } else check(P+' skip en Trivia: el equipo con ficha ve "Skip (usa 1 ficha)"', false);
         }
         continue;
       }
@@ -274,7 +283,8 @@ async function game(mode){
     const yesBtn=host.getByRole('button',{name:'Sí',exact:true});
     if(await yesBtn.isVisible().catch(()=>false)&&await yesBtn.isEnabled().catch(()=>false)){
       const g=plan(turn); ctx.grade=g; await shot(host,'grade-btns');
-      await host.getByRole('button',{name:g,exact:true}).click(); log.push('t'+turn+': host califica '+g); await sleep(1500); continue;
+      // Tras "No" se abre la ventana de robo de 5 s: se vuelve rápido al bucle para alcanzar a robar.
+      await host.getByRole('button',{name:g,exact:true}).click(); log.push('t'+turn+': host califica '+g); await sleep(g==='No'?100:1500); continue;
     }
     // ---- colocación (turno normal o ladrón)
     const [b0,b1]=await Promise.all(teams.map(bodyOf));
@@ -305,7 +315,8 @@ async function game(mode){
     if(await vis(host,'button','Siguiente turno')){
       await shot(host,'summary');
       const sb=await bodyOf(teams[0]);
-      if(ctx.grade==='Sí'&&!ctx.tokenMsg&&/ficha de skip/.test(sb+await bodyOf(teams[1]))){ctx.tokenMsg=true; check(P+' resumen tras "Sí" anuncia la ficha de skip', true);}
+      if(ctx.grade==='Sí'&&!ctx.tokenMsg&&/ficha de skip/.test(sb+await bodyOf(teams[1]))){ctx.tokenMsg=true; check(P+' resumen tras "Sí" anuncia la ficha de skip', true);
+        check(P+' moneda de skip visible en el marcador de todos (host incluido)', /Fichas de skip: 1/.test(await bodyOf(host))&&/Fichas de skip: 1/.test(sb));}
       if(ctx.stealApproved&&/robó/.test(sb)){ ctx.stealApproved=false; check(P+' resumen del robo aprobado indica colocación/carta', /robó y colocó (bien|mal)|robó la canción/.test(sb)); }
       await host.getByRole('button',{name:'Siguiente turno'}).click(); log.push('siguiente'); ctx.buzzer=-1; continue;
     }

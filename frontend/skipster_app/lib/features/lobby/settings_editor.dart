@@ -253,14 +253,6 @@ class _SettingsEditorState extends State<SettingsEditor> {
               (v) => s.copyWith(pointsStealFail: v),
               'pointsStealFail',
             ),
-            pts(
-              'Robo: costo',
-              s.pointsStealCost,
-              0,
-              1000,
-              (v) => s.copyWith(pointsStealCost: v),
-              'pointsStealCost',
-            ),
             if (trivia)
               pts(
                 'Trivia: puntos al fallar',

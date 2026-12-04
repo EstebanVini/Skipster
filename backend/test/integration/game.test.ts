@@ -218,7 +218,7 @@ test("timer autoritativo: se re-arma al reiniciar y expira hacia STEAL_WINDOW", 
         status: "TURN_GUESSING_TIMER",
         teams: [0, 1].map((i) => ({
           teamId: `t${i}`, name: `ITEST t${i}`, socketId: null, reconnectToken: crypto.randomUUID(),
-          isReady: true, score: 0, skips: 0, players: [], timeline: [card],
+          isReady: true, score: 0, skips: 0, skipsUsed: 0, players: [], timeline: [card],
         })),
         currentTurn: {
           turnNumber: 1, activeTeamIndex: 0, track: { ...card, spotifyId: "y", sourcePlaylistOwner: null },
@@ -258,9 +258,9 @@ test("host:update_settings valida rol, rango y solo funciona en LOBBY", async ()
   assert.equal((await upd({ gameMode: "NOPE" })).code, "INVALID_INPUT");
   assert.equal((await upd({ initialCards: 3, targetTimelineLength: 2 })).code, "INVALID_INPUT");
   assert.equal((await ack(host, "host:update_settings", { roomCode, settings: "x" })).code, "INVALID_INPUT");
-  assert.equal((await upd({ turnTimerSeconds: 60, gameMode: "TRIVIA", deckMode: "OWN", winCondition: "POINTS", targetPoints: 500, pointsStealCost: 10 })).ok, true);
+  assert.equal((await upd({ turnTimerSeconds: 60, gameMode: "TRIVIA", deckMode: "OWN", winCondition: "POINTS", targetPoints: 500 })).ok, true);
   const st = (await hostState.until((v) => v.settings.turnTimerSeconds === 60)).settings;
-  assert.deepEqual([st.gameMode, st.deckMode, st.winCondition, st.targetPoints, st.pointsStealCost, st.pointsExact], ["TRIVIA", "OWN", "POINTS", 500, 10, 100]);
+  assert.deepEqual([st.gameMode, st.deckMode, st.winCondition, st.targetPoints, st.pointsExact], ["TRIVIA", "OWN", "POINTS", 500, 100]);
   assert.equal((await upd({ targetPoints: 900 })).ok, true); // fusiona: lo demás se conserva
   assert.equal((await findMatch(roomCode))?.settings.turnTimerSeconds, 60);
   assert.equal((await findMatch(roomCode))?.settings.targetPoints, 900);
@@ -303,7 +303,6 @@ test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
   const host = await client();
   const hostState = track<HostView>(host, "room:state_host");
   await ack(host, "room:join_host", { roomCode, hostToken });
-  await ack(host, "host:update_settings", { roomCode, settings: { pointsStealCost: 0 } });
   const teams = await Promise.all(
     ["ITEST Robo1", "ITEST Robo2"].map(async (teamName) => {
       const s = await client();
@@ -329,6 +328,8 @@ test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
   assert.equal(win.currentTurn!.track, null);
   assert.equal((await ack(active.s, "team:steal", { roomCode })).code, "CANNOT_STEAL");
   assert.equal((await ack(host, "team:steal", { roomCode })).code, "FORBIDDEN");
+  assert.equal((await ack(thief.s, "team:steal", { roomCode })).code, "NO_SKIPS");
+  await matches().updateOne({ roomCode, "teams.teamId": thief.teamId }, { $set: { "teams.$.skips": 1 } });
   assert.equal((await ack(thief.s, "team:steal", { roomCode })).ok, true);
   assert.equal((await ack(thief.s, "team:steal", { roomCode })).code, "INVALID_STATE");
   h = await hostState.until((v) => v.status === "HOST_STEAL_GRADING");
@@ -362,7 +363,7 @@ test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expira
   const host = await client();
   const hostState = track<HostView>(host, "room:state_host");
   await ack(host, "room:join_host", { roomCode, hostToken });
-  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { gameMode: "TRIVIA", pointsStealCost: 0 } })).ok, true);
+  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { gameMode: "TRIVIA" } })).ok, true);
   const teams = await Promise.all(
     [1, 2].map(async (n) => {
       const s = await client();
@@ -399,6 +400,7 @@ test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expira
   assert.equal(h.teams.find((t) => t.teamId === a.teamId)!.score, -25);
   const left = h.currentTurn!.timerEndsAt! - Date.now();
   assert.ok(left > 3_000 && left <= 5_000, `ventana ${left}`);
+  await matches().updateOne({ roomCode, "teams.teamId": b.teamId }, { $set: { "teams.$.skips": 1 } });
   assert.equal((await ack(b.s, "team:steal", { roomCode })).ok, true);
   h = await hostState.until((v) => v.status === "HOST_STEAL_GRADING");
   assert.equal(h.currentTurn!.timerEndsAt, null);

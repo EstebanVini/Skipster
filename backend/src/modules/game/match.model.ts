@@ -20,7 +20,10 @@ export async function ensureMatchIndexes() {
 export async function findMatch(roomCode: string): Promise<Match | null> {
   const m = await matches().findOne({ roomCode }, { projection: { _id: 0 } });
   // Partidas guardadas antes de agregar un ajuste nuevo: se completan con sus defaults.
-  if (m) m.settings = settingsObject.parse(m.settings);
+  if (m) {
+    m.settings = settingsObject.parse(m.settings);
+    for (const t of m.teams) t.skipsUsed ??= 0;
+  }
   return m;
 }
 

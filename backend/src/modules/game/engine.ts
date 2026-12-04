@@ -202,6 +202,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
         isReady: false,
         score: 0,
         skips: 0,
+        skipsUsed: 0,
         players: [],
         timeline: [],
       });
@@ -260,6 +261,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
       for (const [idx, t] of m.teams.entries()) {
         t.score = 0;
         t.skips = 0;
+        t.skipsUsed = 0;
         t.timeline = [];
         for (let i = 0; i < m.settings.initialCards; i++) {
           const card = draw(m, idx);
@@ -303,8 +305,10 @@ export function apply(match: Match, action: Action, now: Date): Result {
       const next = draw(m, turn.activeTeamIndex);
       if (!next) return fail("DECK_EMPTY", "No quedan canciones para saltar");
       // Con ficha es gratis; sin ficha se paga la penalización. En Trivia el turno se conserva.
-      if (activeTeam.skips > 0) activeTeam.skips--;
-      else activeTeam.score += m.settings.pointsSkipPenalty;
+      if (activeTeam.skips > 0) {
+        activeTeam.skips--;
+        activeTeam.skipsUsed++;
+      } else activeTeam.score += m.settings.pointsSkipPenalty;
       Object.assign(turn, { track: next, skipUsed: true, selectedSlotIndex: null, timerEndsAt: null });
       m.status = "TURN_AUDIO_PLAYBACK";
       return { ok: true, match: m };
@@ -404,10 +408,10 @@ export function apply(match: Match, action: Action, now: Date): Result {
       if (!team(action.teamId)) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
       if (activeTeam?.teamId === action.teamId) return fail("CANNOT_STEAL", "No puedes robar tu propio turno");
       const thief = team(action.teamId)!;
-      const cost = m.settings.pointsStealCost;
-      if (cost > 0 && thief.score < cost) return fail("CANNOT_AFFORD", "No tienes puntos suficientes para robar");
+      if (thief.skips < 1) return fail("NO_SKIPS", "Necesitas una ficha de Skip para robar");
       // El primero gana: la cola de la sala serializa y un segundo intento ya ve HOST_STEAL_GRADING (INVALID_STATE).
-      thief.score -= cost;
+      thief.skips--;
+      thief.skipsUsed++;
       turn.timerEndsAt = null;
       turn.stealerTeamId = action.teamId;
       m.status = "HOST_STEAL_GRADING";

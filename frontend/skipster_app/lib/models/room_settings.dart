@@ -46,7 +46,6 @@ final class RoomSettings {
     this.deckMode = DeckMode.mixed,
     this.winCondition = WinCondition.both,
     this.targetPoints = 1000,
-    this.pointsStealCost = 25,
     this.pointsTriviaFail = -25,
     this.targetTimelineLength = 10,
     this.turnTimerSeconds = 30,
@@ -66,7 +65,6 @@ final class RoomSettings {
   final DeckMode deckMode;
   final WinCondition winCondition;
   final int targetPoints;
-  final int pointsStealCost;
   final int pointsTriviaFail;
   final int targetTimelineLength;
   final int turnTimerSeconds;
@@ -89,7 +87,6 @@ final class RoomSettings {
       'deckMode': Object? deckMode,
       'winCondition': Object? winCondition,
       'targetPoints': int targetPoints,
-      'pointsStealCost': int pointsStealCost,
       'pointsTriviaFail': int pointsTriviaFail,
       'targetTimelineLength': int targetTimelineLength,
       'turnTimerSeconds': int turnTimerSeconds,
@@ -109,7 +106,6 @@ final class RoomSettings {
         deckMode: DeckMode.parse(deckMode),
         winCondition: WinCondition.parse(winCondition),
         targetPoints: targetPoints,
-        pointsStealCost: pointsStealCost,
         pointsTriviaFail: pointsTriviaFail,
         targetTimelineLength: targetTimelineLength,
         turnTimerSeconds: turnTimerSeconds,
@@ -132,7 +128,6 @@ final class RoomSettings {
     'deckMode': deckMode.wire,
     'winCondition': winCondition.wire,
     'targetPoints': targetPoints,
-    'pointsStealCost': pointsStealCost,
     'pointsTriviaFail': pointsTriviaFail,
     'targetTimelineLength': targetTimelineLength,
     'turnTimerSeconds': turnTimerSeconds,
@@ -153,7 +148,6 @@ final class RoomSettings {
     DeckMode? deckMode,
     WinCondition? winCondition,
     int? targetPoints,
-    int? pointsStealCost,
     int? pointsTriviaFail,
     int? targetTimelineLength,
     int? turnTimerSeconds,
@@ -172,7 +166,6 @@ final class RoomSettings {
     deckMode: deckMode ?? this.deckMode,
     winCondition: winCondition ?? this.winCondition,
     targetPoints: targetPoints ?? this.targetPoints,
-    pointsStealCost: pointsStealCost ?? this.pointsStealCost,
     pointsTriviaFail: pointsTriviaFail ?? this.pointsTriviaFail,
     targetTimelineLength: targetTimelineLength ?? this.targetTimelineLength,
     turnTimerSeconds: turnTimerSeconds ?? this.turnTimerSeconds,

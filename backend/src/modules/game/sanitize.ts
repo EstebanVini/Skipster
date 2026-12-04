@@ -16,6 +16,7 @@ const publicTeam = (t: Team, timeline: Card[]) => ({
   isReady: t.isReady,
   score: t.score,
   skips: t.skips,
+  skipsUsed: t.skipsUsed,
   players: t.players.map((p) => ({ playerId: p.playerId, name: p.name, playlistIds: [...p.playlistIds] })),
   timeline: timeline.map((c) => ({ ...c })),
 });

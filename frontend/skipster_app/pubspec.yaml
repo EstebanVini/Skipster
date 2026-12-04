@@ -70,6 +70,7 @@ flutter:
   assets:
     - assets/images/logo_skipster_sin_fondo.png
     - assets/images/icono_skipster_sin_fondo.png
+    - assets/images/skip_token.png
 
   # Tipografías de marca empaquetadas (OFL; funcionan offline). Instancias estáticas
   # generadas desde las variables de google/fonts (ofl/montserrat, ofl/inter).

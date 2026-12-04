@@ -10,6 +10,7 @@ import '../../shared/widgets/game_turn_result.dart';
 import '../../shared/widgets/game_widgets.dart';
 import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
+import '../../shared/widgets/skip_coins.dart';
 import 'game_over_screen.dart';
 import 'timeline_view.dart';
 
@@ -231,12 +232,15 @@ class TeamGameScreen extends StatelessWidget {
           ),
         ),
         if (mine != null) ...[
-          const SizedBox(height: 4),
-          Text(
-            'Fichas de skip: ${mine.skips}',
-            key: const Key('my-skips'),
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Brand.electricCyan),
+          const SizedBox(height: 8),
+          Center(
+            child: SkipCoins(
+              key: const Key('my-skips'),
+              count: mine.skips,
+              used: mine.skipsUsed,
+              size: 40,
+              showUsed: true,
+            ),
           ),
         ],
         if (canSkip) ...[
@@ -246,8 +250,8 @@ class TeamGameScreen extends StatelessWidget {
             label: turn.skipUsed
                 ? 'Skip usado'
                 : skips > 0
-                ? 'Skip gratis (1 ficha)'
-                : 'Skip −$penalty pts',
+                ? 'Skip (usa 1 ficha)'
+                : 'Skip −$penalty pts (sin fichas)',
             icon: Icons.skip_next,
             color: Brand.punkMagenta,
             wiggle: true,
@@ -273,11 +277,9 @@ class TeamGameScreen extends StatelessWidget {
     );
   }
 
-  /// Ventana de robo: cuenta atrás de 5 s para todos; el botón muestra el costo.
+  /// Ventana de robo: cuenta atrás de 5 s para todos; robar cuesta 1 ficha de skip.
   Widget _stealWindow(TeamState s, TurnState? turn, bool isMine) {
-    final cost = s.settings.pointsStealCost;
-    final score = _teamById(s, s.myTeamId)?.score ?? 0;
-    final affordable = cost == 0 || score >= cost;
+    final affordable = (_teamById(s, s.myTeamId)?.skips ?? 0) > 0;
     final endsAt = turn?.timerEndsAt;
     return Column(
       children: [
@@ -295,7 +297,7 @@ class TeamGameScreen extends StatelessWidget {
           )
         else ...[
           const GameMessage(
-            '¡Nadie la adivinó! Roba los puntos si sabes título y artista.',
+            '¡Nadie la adivinó! Gasta una ficha y róbala si sabes título y artista.',
           ),
           const SizedBox(height: 12),
           PulseGlow(
@@ -303,7 +305,7 @@ class TeamGameScreen extends StatelessWidget {
             active: affordable,
             child: GameButton(
               key: const Key('steal'),
-              label: '¡ROBAR PUNTOS! (−$cost pts)',
+              label: '¡ROBAR! (−1 ficha)',
               color: Brand.punkMagenta,
               filled: true,
               chevrons: true,
@@ -314,7 +316,7 @@ class TeamGameScreen extends StatelessWidget {
           const SizedBox(height: 8),
           if (!affordable)
             const Text(
-              'No te alcanzan los puntos',
+              'Necesitas una ficha de skip para robar',
               key: Key('steal-unaffordable'),
               textAlign: TextAlign.center,
               style: TextStyle(color: Brand.punkMagenta),

@@ -18,13 +18,14 @@
  *  - Flujo clásico: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → grade_turn YES/PARTIAL ⇒ TEAM_PLACEMENT → select_slot.
  *    grade_turn NO, timer vencido o colocación incorrecta ⇒ STEAL_WINDOW (5 s: `timerEndsAt`; al vencer el servidor
  *    avanza solo al siguiente turno con STEAL_EXPIRED).
- *    STEAL_WINDOW → team:steal (equipo no activo, paga `pointsStealCost`, el primero gana) → HOST_STEAL_GRADING →
+ *    STEAL_WINDOW → team:steal (equipo no activo, gasta 1 ficha de Skip, el primero gana) → HOST_STEAL_GRADING →
  *    host:grade_steal: aprobado ⇒ STEAL_PLACEMENT (el ladrón elige hueco con team:select_slot) → TURN_SUMMARY;
  *    rechazado ⇒ `pointsStealFail` y TURN_SUMMARY. host:next_turn en STEAL_WINDOW = nadie roba.
  *  - Modo TRIVIA (`gameMode`): `activeTeamIndex = -1` (sanitize: `activeTeamId: null`) hasta que un equipo envía
  *    `team:buzz` en TURN_AUDIO_PLAYBACK o TRIVIA_BUZZ (audio ya cerrado); el primero toma el turno y arranca su timer
  *    (TURN_GUESSING_TIMER). Falla (NO, timer, colocación incorrecta) ⇒ `pointsTriviaFail`. host:next_turn vale en TRIVIA_BUZZ.
  *  - Skip: `Team.skips` son fichas (se gana 1 con grade YES o robo aprobado); con ficha no hay penalización.
+ *    Robar cuesta 1 ficha (`NO_SKIPS` sin fichas). `Team.skipsUsed` cuenta las fichas gastadas (skip o robo).
  *  - Mazo: cada canción del deck lleva `ownerTeamIds` (solo servidor; nunca sale por sanitize ni pasa a Turn.track).
  *  - BONUS_DECISION tiene cuenta atrás (`timerEndsAt` = ahora + `bonusDecisionSeconds`); al vencer el servidor pasa
  *    solo (BONUS_EXPIRED ⇒ TURN_SUMMARY sin intento de bono).
@@ -61,7 +62,6 @@ export const settingsObject = z.object({
   pointsBonusFail: z.int().min(-1000).max(0).default(-25),
   pointsStealWin: z.int().min(0).max(1000).default(50),
   pointsStealFail: z.int().min(-1000).max(0).default(-25),
-  pointsStealCost: z.int().min(0).max(1000).default(25),
   pointsTriviaFail: z.int().min(-1000).max(0).default(-25),
   gameMode: z.enum(["CLASSIC", "TRIVIA"]).default("CLASSIC"),
   deckMode: z.enum(["MIXED", "OWN", "INVERTED"]).default("MIXED"),
@@ -109,6 +109,8 @@ export interface Team {
   score: number;
   /** Fichas de Skip (gratis). */
   skips: number;
+  /** Fichas gastadas en la partida (skip o robo). */
+  skipsUsed: number;
   players: Player[];
   /** Siempre ordenada ascendentemente por releaseYear. */
   timeline: Card[];

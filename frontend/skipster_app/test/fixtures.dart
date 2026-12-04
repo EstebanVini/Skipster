@@ -3,7 +3,6 @@ Map<String, Object?> settings() => {
   'deckMode': 'MIXED',
   'winCondition': 'BOTH',
   'targetPoints': 1000,
-  'pointsStealCost': 25,
   'pointsTriviaFail': -25,
   'targetTimelineLength': 10,
   'turnTimerSeconds': 30,
@@ -35,6 +34,7 @@ Map<String, Object?> team({String id = 't1', bool ready = true}) => {
   'isReady': ready,
   'score': 0,
   'skips': 0,
+  'skipsUsed': 0,
   'players': [
     {
       'playerId': 'p1',

@@ -8,7 +8,8 @@ const SECRET = track("secret", 1995);
 
 /** Estados del robo: el host marca NO y B roba. */
 function stealStates(): Match[] {
-  let m = started([track("next", 1980)], SECRET, { pointsStealCost: 0 });
+  let m = started([track("next", 1980)], SECRET);
+  m.teams[1]!.skips = 1;
   m = must(m, { type: "EMBED_CLOSED" });
   m = must(m, { type: "GRADE_TURN", grade: "NO" });
   const win = m;

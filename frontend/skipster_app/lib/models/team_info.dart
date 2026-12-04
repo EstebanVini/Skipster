@@ -40,6 +40,7 @@ final class TeamInfo {
     required this.isReady,
     required this.score,
     required this.skips,
+    required this.skipsUsed,
     required this.players,
     required this.timeline,
   });
@@ -52,6 +53,9 @@ final class TeamInfo {
 
   /// Fichas de skip (consumen en vez de pagar penalización).
   final int skips;
+
+  /// Fichas gastadas en la partida (skip o robo).
+  final int skipsUsed;
   final List<PlayerInfo> players;
   final List<TimelineCard> timeline;
 
@@ -63,6 +67,7 @@ final class TeamInfo {
       'isReady': bool isReady,
       'score': int score,
       'skips': int skips,
+      'skipsUsed': int skipsUsed,
       'players': List<Object?> players,
       'timeline': List<Object?> timeline,
     } =>
@@ -73,6 +78,7 @@ final class TeamInfo {
         isReady: isReady,
         score: score,
         skips: skips,
+        skipsUsed: skipsUsed,
         players: players.map(PlayerInfo.fromJson).toList(growable: false),
         timeline: timeline.map(TimelineCard.fromJson).toList(growable: false),
       ),

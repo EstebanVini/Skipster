@@ -65,6 +65,12 @@ class GameTurnResult extends StatelessWidget {
           null => ('Bono de álbum sin calificar', Brand.white),
         },
       if (stealer != null)
+        (
+          '$stealer gastó 1 ficha de skip para robar'
+              '${turn.stealApproved == true ? ' y ganó 1 de vuelta' : ''}',
+          Brand.electricCyan,
+        ),
+      if (stealer != null)
         switch ((turn.stealApproved, turn.stealTimelineCorrect)) {
           (true, true) => (
             '$stealer robó y colocó bien: +${settings.pointsStealWin} pts y se lleva la carta',

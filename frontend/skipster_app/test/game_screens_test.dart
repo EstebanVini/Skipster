@@ -107,10 +107,15 @@ bool _enabled(WidgetTester tester, String label) {
 }
 
 /// Equipos con puntaje/fichas dados (t1 activo, t2 el resto).
-Map<String, Object?> _scores({int t1 = 0, int t2 = 0, int skips1 = 0}) => {
+Map<String, Object?> _scores({
+  int t1 = 0,
+  int t2 = 0,
+  int skips1 = 0,
+  int skips2 = 0,
+}) => {
   'teams': [
     {...team(), 'score': t1, 'skips': skips1},
-    {...team(id: 't2'), 'score': t2},
+    {...team(id: 't2'), 'score': t2, 'skips': skips2},
   ],
 };
 
@@ -162,19 +167,23 @@ void main() {
       expect(find.text('¡RESPONDER!'), findsOneWidget);
     });
 
-    testWidgets('robo sin puntos suficientes: deshabilitado con aviso', (
-      tester,
-    ) async {
-      final sent = await _pumpTeam(
-        tester,
-        'STEAL_WINDOW',
-        me: 't2',
-        extra: _scores(t2: 10),
-      );
-      expect(find.text('No te alcanzan los puntos'), findsOneWidget);
-      expect(_enabled(tester, '¡ROBAR PUNTOS! (−25 pts)'), isFalse);
-      expect(sent, isEmpty);
-    });
+    testWidgets(
+      'robo sin fichas: deshabilitado con aviso (los puntos no cuentan)',
+      (tester) async {
+        final sent = await _pumpTeam(
+          tester,
+          'STEAL_WINDOW',
+          me: 't2',
+          extra: _scores(t2: 500),
+        );
+        expect(
+          find.text('Necesitas una ficha de skip para robar'),
+          findsOneWidget,
+        );
+        expect(_enabled(tester, '¡ROBAR! (−1 ficha)'), isFalse);
+        expect(sent, isEmpty);
+      },
+    );
 
     testWidgets('STEAL_PLACEMENT: el ladrón coloca con select_slot', (
       tester,
@@ -219,8 +228,11 @@ void main() {
         'TURN_AUDIO_PLAYBACK',
         extra: _scores(skips1: 2),
       );
-      expect(find.text('Skip gratis (1 ficha)'), findsOneWidget);
-      expect(find.text('Fichas de skip: 2'), findsOneWidget);
+      expect(find.text('Skip (usa 1 ficha)'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Fichas de skip: 2, usadas 0'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('skip')));
       await tester.pump();
       expect(sent, ['team:use_skip {}']);
@@ -335,7 +347,7 @@ void main() {
     ) async {
       final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
       expect(find.text('Es tu turno'), findsOneWidget);
-      expect(_enabled(tester, 'Skip −75 pts'), isTrue);
+      expect(_enabled(tester, 'Skip −75 pts (sin fichas)'), isTrue);
       expect(find.text('Antes'), findsNothing);
       await tester.tap(find.byKey(const Key('skip')));
       await tester.pump();
@@ -435,20 +447,20 @@ void main() {
         find.text('Fallaste. Otros equipos pueden robar…'),
         findsOneWidget,
       );
-      expect(find.text('¡ROBAR PUNTOS!'), findsNothing);
+      expect(find.byKey(const Key('steal')), findsNothing);
       expect(find.textContaining('Álbum:'), findsNothing);
     });
 
-    testWidgets('STEAL_WINDOW inactivo: ¡ROBAR PUNTOS! emite team:steal', (
+    testWidgets('STEAL_WINDOW inactivo con ficha: ¡ROBAR! emite team:steal', (
       tester,
     ) async {
       final sent = await _pumpTeam(
         tester,
         'STEAL_WINDOW',
         me: 't2',
-        extra: _scores(t2: 100),
+        extra: _scores(skips2: 1),
       );
-      expect(find.text('¡ROBAR PUNTOS! (−25 pts)'), findsOneWidget);
+      expect(find.text('¡ROBAR! (−1 ficha)'), findsOneWidget);
       expect(find.text('Robo: 30s'), findsOneWidget);
       expect(find.textContaining('+50 si aciertas'), findsOneWidget);
       expect(find.textContaining('-25 si fallas'), findsOneWidget);
@@ -467,7 +479,7 @@ void main() {
         turnOverrides: {'stealerTeamId': 't2'},
       );
       expect(find.text('Dile al host el título y el artista'), findsOneWidget);
-      expect(find.text('¡ROBAR PUNTOS!'), findsNothing);
+      expect(find.byKey(const Key('steal')), findsNothing);
     });
 
     testWidgets('HOST_STEAL_GRADING: los demás ven quién roba', (tester) async {

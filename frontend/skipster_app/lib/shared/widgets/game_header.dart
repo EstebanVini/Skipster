@@ -7,6 +7,7 @@ import '../../models/models.dart';
 import 'countdown.dart';
 import 'game_widgets.dart';
 import 'motion.dart';
+import 'skip_coins.dart';
 
 /// Cabecera de partida: un marcador neón por equipo con barra de cartas hacia la meta.
 /// El equipo en turno lleva borde magenta con resplandor que pulsa.
@@ -120,13 +121,13 @@ class _TeamChip extends StatelessWidget {
             '$cards/$target cartas',
             style: const TextStyle(color: Brand.textSecondary, fontSize: 12),
           ),
-          // Fichas de skip: solo si tiene.
-          if (team.skips > 0)
-            Text(
-              'Fichas skip: ${team.skips}',
-              key: Key('skips-${team.teamId}'),
-              style: const TextStyle(color: Brand.electricCyan, fontSize: 12),
-            ),
+          const SizedBox(height: 4),
+          SkipCoins(
+            key: Key('skips-${team.teamId}'),
+            count: team.skips,
+            used: team.skipsUsed,
+            size: 20,
+          ),
         ],
       ),
     );

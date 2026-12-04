@@ -293,8 +293,9 @@ test("TEAM_PLACEMENT: el host solo puede saltar el turno si el equipo activo est
 });
 
 /** Turno de A que falla: el host marca NO. */
-const stealWindow = (settings: Partial<Match["settings"]> = { pointsStealCost: 0 }) => {
+const stealWindow = (settings: Partial<Match["settings"]> = {}) => {
   let m = started([track("next", 2001)], track("song", 1995), settings);
+  m.teams[1]!.skips = 1; // B tiene 1 ficha para robar
   m = must(m, { type: "EMBED_CLOSED" });
   return must(m, { type: "GRADE_TURN", grade: "NO" });
 };
@@ -374,20 +375,27 @@ test("STEAL_PLACEMENT: salida de emergencia solo si el ladrón está desconectad
   assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
 });
 
-test("costo del robo: se descuenta al robar y CANNOT_AFFORD sin puntos", () => {
-  const poor = apply(stealWindow({}), { type: "STEAL", teamId: "B" }, new Date(2_000)); // B tiene 0, costo 25
-  assert.equal(poor.ok || poor.code, "CANNOT_AFFORD");
-  let m = stealWindow({ pointsStealCost: 30 });
-  m.teams[1]!.score = 30;
+test("robar cuesta 1 ficha de skip (no puntos); NO_SKIPS sin fichas", () => {
+  const broke = stealWindow();
+  broke.teams[1]!.skips = 0;
+  assert.equal((apply(broke, { type: "STEAL", teamId: "B" }, new Date(2_000)) as { code: string }).code, "NO_SKIPS");
+  let m = stealWindow();
   m = must(m, { type: "STEAL", teamId: "B" });
-  assert.equal(m.teams[1]!.score, 0);
-  assert.equal(m.status, "HOST_STEAL_GRADING");
+  assert.deepEqual([m.teams[1]!.skips, m.teams[1]!.skipsUsed, m.teams[1]!.score], [0, 1, 0]);
   m = must(m, { type: "GRADE_STEAL", approved: false });
-  assert.equal(m.teams[1]!.score, -25); // costo + pointsStealFail
+  assert.equal(m.teams[1]!.score, -25); // solo pointsStealFail
+});
+
+test("skip con ficha cuenta en skipsUsed; sin ficha penaliza y no cuenta", () => {
+  let m = started([track("a", 2001), track("b", 2002), track("c", 2003)], track("song", 1995));
+  m.teams[0]!.skips = 1;
+  m = must(m, { type: "USE_SKIP", teamId: "A" });
+  assert.deepEqual([m.teams[0]!.skips, m.teams[0]!.skipsUsed, m.teams[0]!.score], [0, 1, 0]);
 });
 
 test("ventana de robo: timerEndsAt = now+5s; STEAL_EXPIRED avanza solo al vencer; un steal a tiempo lo limpia", () => {
-  let m = started([track("next", 2001)], track("song", 1995), { pointsStealCost: 0 });
+  let m = started([track("next", 2001)], track("song", 1995));
+  m.teams[1]!.skips = 1;
   m = must(m, { type: "EMBED_CLOSED" }, new Date(0));
   m = must(m, { type: "GRADE_TURN", grade: "NO" }, new Date(1_000));
   assert.equal(m.currentTurn?.timerEndsAt?.getTime(), 1_000 + STEAL_WINDOW_MS);
@@ -493,11 +501,10 @@ test("settings nuevos: defaults y rangos", async () => {
   const { settingsSchema } = await import("../src/modules/game/contract.js");
   const s = settingsSchema.parse({});
   assert.deepEqual(
-    [s.gameMode, s.deckMode, s.winCondition, s.targetPoints, s.pointsStealCost, s.pointsTriviaFail, s.pointsSkipPenalty],
-    ["CLASSIC", "MIXED", "BOTH", 1000, 25, -25, -75],
+    [s.gameMode, s.deckMode, s.winCondition, s.targetPoints, s.pointsTriviaFail, s.pointsSkipPenalty],
+    ["CLASSIC", "MIXED", "BOTH", 1000, -25, -75],
   );
   assert.equal(settingsSchema.safeParse({ targetPoints: 49 }).success, false);
-  assert.equal(settingsSchema.safeParse({ pointsStealCost: -1 }).success, false);
   assert.equal(settingsSchema.safeParse({ pointsTriviaFail: 1 }).success, false);
 });
 
@@ -628,8 +635,9 @@ test("Trivia: el skip conserva el turno del que pulsó", () => {
 
 test("Trivia: robo desde el turno del que falló; deckMode se ignora (MIXED)", () => {
   const t = started([owned(track("n", 2001), ["B"])], owned(track("song", 1995), ["B"]), {
-    gameMode: "TRIVIA", deckMode: "OWN", pointsStealCost: 0,
+    gameMode: "TRIVIA", deckMode: "OWN",
   });
+  t.teams[1]!.skips = 1;
   assert.equal(t.currentTurn?.track?.spotifyId, "song");
   let m = must(t, { type: "BUZZ", teamId: "A" }); // A no es dueño pero igual juega la canción
   m = must(m, { type: "GRADE_TURN", grade: "NO" });
@@ -644,8 +652,8 @@ test("un robo que llega tras vencer la ventana ya no cuenta", () => {
   assert.equal(late.ok || late.code, "INVALID_STATE");
 });
 
-test("robo gratis (costo 0) permitido aunque el equipo esté en negativo", () => {
-  const m = stealWindow({ pointsStealCost: 0 });
+test("robo con ficha permitido aunque el equipo esté en negativo", () => {
+  const m = stealWindow();
   m.teams[1]!.score = -75;
   const r = apply(m, { type: "STEAL", teamId: "B" }, new Date(2_000));
   assert.equal(r.ok, true);
