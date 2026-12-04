@@ -258,7 +258,7 @@ class SocketService {
       case 'KICKED':
         unawaited(_endSession(code, message));
       case 'ROOM_CANCELLED':
-        unawaited(_endSession(code, 'El host canceló la sala'));
+        unawaited(_endSession(code, message)); // host o inactividad
       case 'SESSION_REPLACED':
         // El servidor corta el socket: no re-unirse o dos pestañas se expulsarían en bucle.
         // La sesión guardada se conserva: pertenece a la otra pestaña.

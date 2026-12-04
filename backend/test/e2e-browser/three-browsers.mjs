@@ -1,6 +1,7 @@
 // E2E con 3 navegadores (host + 2 equipos) contra http://localhost:3001 sirviendo el build web (STATIC_DIR).
 // Requiere: npm i --no-save playwright-core; Chrome en /usr/bin/google-chrome.
-// Uso: node three-browsers.mjs [A|B|C|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa.
+// Uso: node three-browsers.mjs [A|B|C|D|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa,
+//      D = sala inactiva 15 min (envejece updatedAt en Mongo; requiere MONGODB_URI y espera el barrido de 60 s).
 import { chromium } from 'playwright-core';
 const URL='http://localhost:3001';
 const PL=['https://open.spotify.com/playlist/2DGRjcP9vMJMxFyAlinMqZ?si=e40e3410170941ae','https://open.spotify.com/playlist/52usssg0jAup1UqEPdYc8J?si=34bfaee073984ae9'];
@@ -143,6 +144,43 @@ if(run('A')){
   await h.getByRole('alertdialog').getByRole('button',{name:'Cancelar sala'}).click(); await sleep(2500);
   check('A cancelar: host vuelve a inicio', new globalThis.URL(h.url()).pathname==='/');
   check('A cancelar: equipos vuelven a inicio', new globalThis.URL(t0.url()).pathname==='/'&&new globalThis.URL(t1.url()).pathname==='/');
+}
+
+// ---- Escenario D: sala sin actividad 15 min se cancela y desaparece del inicio (cambios 8) ----
+if(run('D')){
+  const {MongoClient}=await import('mongodb');
+  const h=await open(URL+'/','hostD');
+  const code=await createRoom(h);
+  const t0=await joinTeam(code,null,'teamD0');
+  const t1=await joinTeam(code,null,'teamD1');
+  check('D1 host ve los 2 equipos', /Equipo 1/.test(await bodyOf(h))&&/Equipo 2/.test(await bodyOf(h)));
+  // Equipo 2 sale a inicio (ve la tarjeta) y cierra la pestaña: es el "dispositivo que se conectó antes".
+  const ctx1=t1.context(); await t1.close();
+  let t1b;
+  t1b=await ctx1.newPage(); t1b.on('pageerror',e=>errs.push('teamD1 PAGEERR: '+e.message));
+  await t1b.goto(URL+'/'); await t1b.waitForSelector('flt-semantics-placeholder',{state:'attached',timeout:30000});
+  for(let i=0;i<10;i++){ await t1b.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await sleep(700); if(await t1b.locator('flt-semantics').count()>0) break; }
+  await sleep(2500);
+  check('D2 equipo 2 en inicio ve la tarjeta de su partida', new RegExp('Partida en curso '+code).test(await bodyOf(t1b)));
+  await t1b.close();
+  const mc=await MongoClient.connect(process.env.MONGODB_URI);
+  await mc.db().collection('matches').updateOne({roomCode:code},{$set:{updatedAt:new Date(Date.now()-16*60_000)}});
+  await mc.close();
+  const atHome=p=>new globalThis.URL(p.url()).pathname==='/';
+  let msg='';
+  for(let i=0;i<90&&!(atHome(h)&&atHome(t0));i++){ await sleep(1000); if(!msg) msg=(await bodyOf(h)).match(/La sala se canceló por inactividad/)?.[0]??''; }
+  if(!msg) msg=(await bodyOf(t0)).match(/La sala se canceló por inactividad/)?.[0]??'';
+  check('D3 el barrido manda a inicio al host y al equipo conectado', atHome(h)&&atHome(t0));
+  check('D3 aviso "La sala se canceló por inactividad"', !!msg);
+  await sleep(1500);
+  check('D3 sin tarjeta en inicio de host y equipo conectado', !/Partida en curso/.test(await bodyOf(h))&&!/Partida en curso/.test(await bodyOf(t0)));
+  const t1c=await ctx1.newPage(); t1c.on('pageerror',e=>errs.push('teamD1 PAGEERR: '+e.message));
+  await t1c.goto(URL+'/'); await t1c.waitForSelector('flt-semantics-placeholder',{state:'attached',timeout:30000});
+  for(let i=0;i<10;i++){ await t1c.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await sleep(700); if(await t1c.locator('flt-semantics').count()>0) break; }
+  await sleep(3000);
+  const hb=await bodyOf(t1c);
+  check('D4 el equipo que estaba desconectado ya no ve la tarjeta al abrir el inicio', /CREAR PARTIDA/.test(hb)&&!/Partida en curso/.test(hb));
+  await snap(t1c,'D-home-limpio');
 }
 
 // ---- Partida (CLASSIC o TRIVIA) ----

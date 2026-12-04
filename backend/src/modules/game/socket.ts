@@ -44,6 +44,9 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
 
 const timers = new Map<string, NodeJS.Timeout>();
 
+/** Una sala (lobby o partida) sin ninguna acción durante este tiempo se cancela sola. */
+const IDLE_ROOM_MS = 15 * 60_000;
+
 /** IP real del cliente. Con TRUST_PROXY se usa la última entrada de X-Forwarded-For (la que agrega nuestro proxy). */
 function clientIp(socket: GameSocket): string {
   const fwd = socket.handshake.headers["x-forwarded-for"];
@@ -125,6 +128,34 @@ export function createGameServer(io: Server) {
       }, delay),
     );
   }
+
+  /** La sala ya se borró: limpia su timer, avisa a `notify` y desconecta a todos sus sockets. */
+  function closeRoom(roomCode: string, notify: { emit: (ev: string, data: unknown) => unknown }, message: string) {
+    clearTimeout(timers.get(roomCode));
+    timers.delete(roomCode);
+    notify.emit("room:error", { code: "ROOM_CANCELLED", message });
+    io.in(roomCode).disconnectSockets(true);
+  }
+
+  /** Borra las salas sin ninguna mutación en IDLE_ROOM_MS (lobby o partida) y echa a quien siga conectado. */
+  async function sweepIdle() {
+    const cutoff = () => new Date(Date.now() - IDLE_ROOM_MS);
+    const idle = await matches().find({ updatedAt: { $lt: cutoff() } }, { projection: { _id: 0, roomCode: 1 } }).toArray();
+    for (const { roomCode } of idle) {
+      if (closing) return;
+      try {
+        // Dentro de la cola: una acción que llegue justo ahora gana y la sala sigue viva.
+        const { deletedCount } = await enqueue(roomCode, () => matches().deleteOne({ roomCode, updatedAt: { $lt: cutoff() } }));
+        if (deletedCount) closeRoom(roomCode, io.to(roomCode), "La sala se canceló por inactividad");
+      } catch (err) {
+        console.error("[idle sweep]", roomCode, err); // una sala con problemas no frena a las demás
+      }
+    }
+  }
+  const sweeper = setInterval(() => {
+    sweepIdle().catch((err: unknown) => console.error("[idle sweep]", err));
+  }, 60_000);
+  sweeper.unref();
 
   async function buildDeck(m: Match): Promise<DeckTrack[]> {
     const ownerOf = new Map<string, string>();
@@ -223,18 +254,14 @@ export function createGameServer(io: Server) {
     if (!needsHost && "teamId" in p && p.teamId !== undefined && p.teamId !== teamId) throw new GameError("FORBIDDEN", "Equipo incorrecto");
 
     if (event === "host:cancel_room") {
-      const teamIds = await enqueue(roomCode, async () => {
+      await enqueue(roomCode, async () => {
         const m = await findMatch(roomCode);
         if (!m) throw new GameError("ROOM_NOT_FOUND", "La sala no existe");
         if (m.status !== "LOBBY") throw new GameError("INVALID_STATE", "Esa acción no está disponible en este momento");
         await deleteMatch(roomCode);
-        return m.teams.map((t) => t.teamId);
       });
-      clearTimeout(timers.get(roomCode));
-      timers.delete(roomCode);
-      for (const id of teamIds) io.to(teamRoom(roomCode, id)).emit("room:error", { code: "ROOM_CANCELLED", message: "El host canceló la sala" });
       ack?.({ ok: true });
-      io.in(roomCode).disconnectSockets(true);
+      closeRoom(roomCode, io.to(roomCode).except(hostRoom(roomCode)), "El host canceló la sala");
       return;
     }
 
@@ -304,17 +331,20 @@ export function createGameServer(io: Server) {
   });
 
   return {
+    sweepIdle,
     /**
-     * Al arrancar: nadie está conectado todavía (el apagado no escribe desconexiones) y se re-arman
+     * Al arrancar: nadie está conectado todavía (el apagado no escribe desconexiones), el reloj de inactividad
+     * se reinicia (un apagado largo no es inactividad de los jugadores) y se re-arman
      * los timers de partidas que quedaron en TURN_GUESSING_TIMER, STEAL_WINDOW o BONUS_DECISION.
      */
     async recover() {
-      await matches().updateMany({}, { $set: { hostSocketId: null, "teams.$[].socketId": null } });
+      await matches().updateMany({}, { $set: { hostSocketId: null, "teams.$[].socketId": null, updatedAt: new Date() } });
       for await (const m of matches().find({ status: { $in: ["TURN_GUESSING_TIMER", "STEAL_WINDOW", "BONUS_DECISION"] } }, { projection: { _id: 0 } })) syncTimer(m);
     },
     /** Detiene timers y espera las mutaciones en curso antes de cerrar las bases. */
     async close() {
       closing = true;
+      clearInterval(sweeper);
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
       await Promise.all(queues.values());

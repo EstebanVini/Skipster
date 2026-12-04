@@ -3,7 +3,7 @@ import { MongoServerError } from "mongodb";
 import { mongo } from "../../config/db.js";
 import { settingsObject, type Match, type Settings } from "./contract.js";
 
-/** Partidas sin actividad durante este tiempo se borran solas (índice TTL). */
+/** Respaldo: el barrido de socket.ts cancela a los 15 min; el índice TTL borra lo que quede (p. ej. servidor apagado). */
 const ABANDONED_AFTER_S = 24 * 3600;
 
 export const matches = () => mongo.db().collection<Match>("matches");

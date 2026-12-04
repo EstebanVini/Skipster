@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,6 +29,37 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _code = TextEditingController();
   var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_pruneGone());
+  }
+
+  /// Quita las tarjetas de salas que el servidor ya borró (canceladas por el host o por 15 min sin actividad).
+  Future<void> _pruneGone() async {
+    final store = ref.read(sessionStoreProvider);
+    final api = ref.read(apiClientProvider);
+    try {
+      final gone = <String>{};
+      // Solo las 5 más recientes: GET /api/rooms comparte el tope de 30/min por IP con "Unirme".
+      for (final code in {for (final s in store.all().take(5)) s.roomCode}) {
+        try {
+          await api.getRoom(code);
+        } on AppException catch (e) {
+          // Sin red o rate limit: no se sabe, se conserva la tarjeta.
+          if (e.code == 'ROOM_NOT_FOUND') gone.add(code);
+        }
+      }
+      for (final s in store.all()) {
+        if (gone.contains(s.roomCode)) await store.clear(s.role, s.roomCode);
+      }
+      if (gone.isNotEmpty && mounted) setState(() {});
+    } on Object catch (e, st) {
+      // Corre con unawaited: sin esto el fallo se perdería en silencio.
+      debugPrint('Prune sessions failed: $e\n$st');
+    }
+  }
 
   @override
   void dispose() {

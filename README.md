@@ -327,7 +327,7 @@ cd frontend/skipster_app && flutter pub get && flutter run -d chrome --web-port 
 | `npm run test:integration` | Integración contra las bases reales: partida completa por sockets, jugadores y servido estático. |
 | `npm run typecheck` | Chequeo de tipos de TypeScript. |
 | `flutter analyze && flutter test` | Análisis estático y tests de modelos, cliente HTTP, socket (con transporte falso), lobbies, pantallas de juego y línea del tiempo. |
-| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|all]` | E2E con **3 navegadores** (Host + 2 equipos) contra el build web: lobby y ajustes (A), partida Clásica completa (B) y partida Trivia completa (C). |
+| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|D\|all]` | E2E con **3 navegadores** (Host + 2 equipos) contra el build web: lobby y ajustes (A), partida Clásica completa (B), partida Trivia completa (C) y sala inactiva 15 min que se cancela sola (D, requiere `MONGODB_URI`). |
 
 ---
 

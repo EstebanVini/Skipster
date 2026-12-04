@@ -18,10 +18,16 @@ import 'fake_transport.dart';
 import 'fixtures.dart';
 
 class _FakeApi extends ApiClient {
-  _FakeApi(this.owner, {this.players = const [], this.roomFails = false});
+  _FakeApi(
+    this.owner, {
+    this.players = const [],
+    this.roomFails = false,
+    this.roomGone = false,
+  });
   final String? owner;
   final List<RegisteredPlayer> players;
   final bool roomFails;
+  final bool roomGone;
   final urls = <String>[];
   final queries = <String>[];
 
@@ -34,6 +40,7 @@ class _FakeApi extends ApiClient {
   @override
   Future<RoomInfo> getRoom(String roomCode) async {
     if (roomFails) throw const AppException('NETWORK', 'sin red');
+    if (roomGone) throw const AppException('ROOM_NOT_FOUND', 'no existe');
     return RoomInfo(
       roomCode: roomCode,
       joinable: true,
@@ -382,7 +389,10 @@ void main() {
     await tester.pump();
     t.serverEmit('room:state_team', base('team')..['myTeamId'] = 't2');
     await tester.pump();
-    t.serverEmit('room:error', {'code': 'ROOM_CANCELLED', 'message': 'x'});
+    t.serverEmit('room:error', {
+      'code': 'ROOM_CANCELLED',
+      'message': 'El host canceló la sala',
+    });
     await tester.pumpAndSettle();
     expect(find.text('HOME'), findsOneWidget);
     expect(find.text('El host canceló la sala'), findsOneWidget);
@@ -678,6 +688,38 @@ void main() {
     expect(find.text('Partida en curso'), findsNothing);
   });
 
+  testWidgets(
+    'home: quita las salas que el servidor ya borró y conserva si no hay red',
+    (tester) async {
+      for (final gone in [true, false]) {
+        SharedPreferences.setMockInitialValues({});
+        final store = SessionStore(await SharedPreferences.getInstance());
+        await store.save(hostSession);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sessionStoreProvider.overrideWithValue(store),
+              apiClientProvider.overrideWithValue(
+                _FakeApi(null, roomGone: gone, roomFails: !gone),
+              ),
+            ],
+            child: const MaterialApp(home: HomeScreen()),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          find.text('Partida en curso'),
+          gone ? findsNothing : findsOneWidget,
+        );
+        expect(
+          store.read(SessionRole.host, 'SKP-1234'),
+          gone ? isNull : isNotNull,
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
   testWidgets('home: ofrece volver a la partida guardada y permite olvidarla', (
     tester,
   ) async {
@@ -698,7 +740,10 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [sessionStoreProvider.overrideWithValue(store)],
+        overrides: [
+          sessionStoreProvider.overrideWithValue(store),
+          apiClientProvider.overrideWithValue(_FakeApi(null)),
+        ],
         // Con el tema real: sus botones tienen ancho mínimo infinito.
         child: MaterialApp.router(theme: buildTheme(), routerConfig: router),
       ),

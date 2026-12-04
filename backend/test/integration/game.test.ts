@@ -8,8 +8,9 @@ import { after, before, test } from "node:test";
 import { io as connect, type Socket } from "socket.io-client";
 import { buildApp } from "../../src/app.js";
 import { connectAll, disconnectAll, prisma, redis } from "../../src/config/db.js";
+import { settingsSchema } from "../../src/modules/game/contract.js";
 import { isSlotCorrect } from "../../src/modules/game/engine.js";
-import { ensureMatchIndexes, findMatch, matches } from "../../src/modules/game/match.model.js";
+import { createMatch, ensureMatchIndexes, findMatch, matches } from "../../src/modules/game/match.model.js";
 import type { HostView, TeamView } from "../../src/modules/game/sanitize.js";
 
 const PLAYLIST = "ITEST0skipster";
@@ -291,6 +292,26 @@ test("host:cancel_room borra la sala, avisa a los equipos y desconecta", async (
   await gone;
   assert.equal(await findMatch(roomCode), null);
   assert.equal((await fetch(`${base}/api/rooms/${roomCode}`)).status, 404);
+});
+
+test("sala sin actividad 15 min: el barrido la borra y avisa a host y equipos", async () => {
+  // Directo en Mongo: POST /api/rooms tiene tope de 10 por minuto y los demás tests ya lo usan.
+  const { roomCode, hostToken } = await createMatch(settingsSchema.parse({}));
+  const host = await client();
+  await ack(host, "room:join_host", { roomCode, hostToken });
+  const team = await client();
+  await ack(team, "room:join_team", { roomCode, teamName: "ITEST inactiva" });
+  const fresh = await createMatch(settingsSchema.parse({}));
+
+  const errors = [host, team].map((s) => new Promise<{ code: string; message: string }>((r) => s.once("room:error", r)));
+  const gone = [host, team].map((s) => new Promise<void>((r) => s.once("disconnect", () => r())));
+  await matches().updateOne({ roomCode }, { $set: { updatedAt: new Date(Date.now() - 16 * 60_000) } });
+  await built.game.sweepIdle();
+  for (const e of await Promise.all(errors)) assert.deepEqual(e, { code: "ROOM_CANCELLED", message: "La sala se canceló por inactividad" });
+  await Promise.all(gone);
+  assert.equal(await findMatch(roomCode), null);
+  assert.notEqual(await findMatch(fresh.roomCode), null, "una sala reciente no se toca");
+  await matches().deleteOne({ roomCode: fresh.roomCode });
 });
 
 test("host:cancel_room falla fuera de LOBBY", async () => {

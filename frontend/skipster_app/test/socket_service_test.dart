@@ -469,7 +469,10 @@ void main() {
     t.serverConnect();
     await pumpEventQueue();
     final notice = service.notices.first;
-    t.serverEmit('room:error', {'code': 'ROOM_CANCELLED', 'message': 'x'});
+    t.serverEmit('room:error', {
+      'code': 'ROOM_CANCELLED',
+      'message': 'El host canceló la sala',
+    });
     final n = await notice;
     expect(n.code, 'ROOM_CANCELLED');
     expect(n.endsSession, isTrue);
