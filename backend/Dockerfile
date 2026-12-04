@@ -22,6 +22,13 @@ RUN flutter pub get
 COPY --from=frontend . .
 # Sin CDN: CanvasKit se sirve desde el propio origen (CSP estricta, sin depender de gstatic).
 RUN flutter build web --release --no-web-resources-cdn --dart-define=API_URL=${API_URL}
+# main.dart.js y flutter_bootstrap.js no llevan hash y Cloudflare los guarda 4 h en el navegador
+# (su Browser Cache TTL pisa el no-cache del backend). index.html sí llega fresco, así que se
+# versionan sus URLs con el hash del build: tras un despliegue nadie corre el JS anterior.
+RUN cd build/web && V=$(sha256sum main.dart.js | cut -c1-12) \
+ && sed -i "s|\"mainJsPath\":\"main.dart.js\"|\"mainJsPath\":\"main.dart.js?v=$V\"|" flutter_bootstrap.js \
+ && sed -i "s|src=\"flutter_bootstrap.js\"|src=\"flutter_bootstrap.js?v=$V\"|" index.html \
+ && grep -q "main.dart.js?v=$V" flutter_bootstrap.js && grep -q "flutter_bootstrap.js?v=$V" index.html
 
 FROM base AS build
 COPY package.json package-lock.json ./

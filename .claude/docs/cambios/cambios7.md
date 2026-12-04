@@ -13,7 +13,8 @@ Gate: tests → `code-reviewer` (+ revisión de fallos silenciosos); prueba E2E 
 
 **Arreglo:**
 - `RoomSettings.fromJson` completa los campos que falten con sus defaults (`const RoomSettings().toJson()`); los tipos incorrectos y enums desconocidos siguen rechazándose. Un servidor que agrega o quita un ajuste ya no tumba la sala.
-- `backend/src/app.ts`: los archivos estáticos salen con `Cache-Control: no-cache` → el navegador revalida en cada carga (ETag, 304 si no cambió) y toma el JS nuevo apenas se despliega.
+- `backend/src/app.ts`: los archivos estáticos salen con `Cache-Control: no-cache` (sirve si se accede sin Cloudflare).
+- En producción Cloudflare **reemplaza** ese encabezado por `max-age=14400` (ajuste *Browser Cache TTL* de la zona). Como `index.html` sí llega siempre fresco, `backend/Dockerfile` versiona tras el build: `flutter_bootstrap.js?v=<hash>` en `index.html` y `main.dart.js?v=<hash>` en el bootstrap (hash = sha256 de `main.dart.js`). Cada despliegue cambia la URL y ningún navegador vuelve a correr el JS anterior. Opcional en Cloudflare: *Caching → Browser Cache TTL → Respect Existing Headers*.
 
 **Acción del usuario:** instalar el APK nuevo en los teléfonos (un APK viejo no se puede arreglar desde el servidor).
 
@@ -33,4 +34,4 @@ El test de widget no lo detectaba porque no usaba el tema real; ahora lo usa, co
 | E2E 3 navegadores | **A** 21/21 (nuevo A6: el host sale a inicio con la partida guardada → tarjeta compacta y "Volver" regresa al lobby), **B** Clásica 45/45, **C** Trivia 34/34. Cero errores de consola. (Una corrida de A falló en A3 mientras compilaba el APK en paralelo; repetida sin carga, 21/21.) |
 | Revisión | `code-reviewer` + fallos silenciosos: sin bugs. Aceptado (`ponytail`): un ajuste faltante toma su default sin aviso; es el comportamiento buscado para tolerar versiones distintas. |
 | APK / AAB | versión 1.0.1 (código 2). APK: `frontend/skipster_app/build/app/outputs/flutter-apk/app-release.apk`; `play_store/skipster.aab` firmado con la llave de subida. |
-| Producción | tras desplegar: `main.dart.js` con `no-cache` a través de Cloudflare, sala creada y lobby desde navegador limpio. |
+| Producción | Chrome limpio contra el dominio público: host crea sala, 2 equipos se unen (`Equipos (2)`), tarjeta de inicio compacta (82 px) y "Volver" regresa al lobby; cero errores de consola. Tras el despliegue final, el navegador pide `main.dart.js?v=<hash>`. |
