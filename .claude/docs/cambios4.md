@@ -12,10 +12,6 @@ Una vez que termines el plan de implementación orquesta a los agentes para real
 
 Documenta los cambios realizados dentro de .claude/docs/cambios
 
-Una vez que termines los cambios y los hayas probado, haz commit y push en el repositorio 
+Una vez que termines los cambios y los hayas probado, haz commit y push en el repositorio, en la rama main
 
 Cuando termines, conéctate al servidor por ssh y aplica los cambios 
-
-ip: 192.168.100.28
-user: ubuntu
-pwd: 01092001
