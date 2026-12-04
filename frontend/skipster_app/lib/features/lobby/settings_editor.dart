@@ -66,6 +66,31 @@ class _SettingsEditorState extends State<SettingsEditor> {
 
     return Column(
       children: [
+        // Siempre visibles (fuera de las secciones plegadas): cambian cómo se juega la primera vez.
+        SwitchListTile(
+          key: const Key('guidedTour'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.school, color: Brand.neonYellow),
+          title: const Text('Recorrido guiado'),
+          subtitle: const Text(
+            'En la primera ronda explica a todos qué hacer en cada paso.',
+          ),
+          value: s.guidedTour,
+          onChanged: (v) =>
+              _apply(s.copyWith(guidedTour: v), {'guidedTour': v}),
+        ),
+        SwitchListTile(
+          key: const Key('passHost'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.phone_android, color: Brand.neonYellow),
+          title: const Text('Pasar el host'),
+          subtitle: const Text(
+            'Sin host fijo: el celular del host pasa entre equipos y oculta la siguiente canción hasta que lo recibe alguien.',
+          ),
+          value: s.passHost,
+          onChanged: (v) => _apply(s.copyWith(passHost: v), {'passHost': v}),
+        ),
+        const SizedBox(height: 8),
         _Section(
           title: 'Modo de juego',
           icon: Icons.sports_esports,

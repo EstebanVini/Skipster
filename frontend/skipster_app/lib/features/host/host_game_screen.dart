@@ -6,15 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/brand.dart';
 import '../../core/socket_service.dart';
 import '../../models/models.dart';
+import '../../shared/snack.dart';
 import '../../shared/widgets/countdown.dart';
 import '../../shared/widgets/game_header.dart';
 import '../../shared/widgets/game_turn_result.dart';
 import '../../shared/widgets/game_widgets.dart';
+import '../../shared/widgets/guide_overlay.dart';
 import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/spotify_embed/spotify_embed_player.dart';
 import '../team/game_over_screen.dart';
 import '../team/timeline_view.dart';
+
+// Objetivos de la flecha del recorrido guiado.
+const _guideAction = GlobalObjectKey('guide-host-action');
+const _guideTimeline = GlobalObjectKey('guide-host-timeline');
+const _guidePass = GlobalObjectKey('guide-host-pass');
 
 Widget _defaultEmbed(String spotifyId) =>
     SpotifyEmbedPlayer(spotifyId: spotifyId);
@@ -44,6 +51,9 @@ class _HostGameScreenState extends State<HostGameScreen> {
   // El modal sigue el estado vivo: si el equipo usa Skip con el modal abierto, cambia la canción.
   late final _live = ValueNotifier<HostState>(widget.state);
   bool _embedOpen = false;
+
+  /// Modo "pasar el host": turno cuyo celular ya recibió alguien (hasta entonces se oculta la canción).
+  int? _passedTurn;
 
   @override
   void didUpdateWidget(HostGameScreen old) {
@@ -99,7 +109,153 @@ class _HostGameScreenState extends State<HostGameScreen> {
     final team = _activeTeam(s);
     final track = turn?.track;
     final theme = Theme.of(context);
+    final covered =
+        s.settings.passHost &&
+        s.status == MatchStatus.turnAudioPlayback &&
+        turn != null &&
+        turn.turnNumber != _passedTurn;
+    // Recorrido guiado: con el timer pausado se muestra siempre (p. ej. tras reabrir la app).
+    final paused =
+        s.status == MatchStatus.turnGuessingTimer && turn?.timerEndsAt == null;
+    return GuideOverlay(
+      scope: '${s.roomCode}:host',
+      step: _guideStep(s, covered, paused),
+      force: paused,
+      child: covered
+          ? _passCover(s, team, turn)
+          : _body(s, turn, team, track, theme),
+    );
+  }
 
+  /// Pantalla de "pasa el celular": tapa la siguiente canción hasta que la recibe alguien.
+  Widget _passCover(HostState s, TeamInfo? team, TurnState turn) {
+    return ResponsiveBody(
+      maxWidth: 900,
+      children: [
+        GameHeader(
+          teams: s.teams,
+          targetCards: s.settings.targetTimelineLength,
+          activeTeamId: turn.activeTeamId,
+        ),
+        const SizedBox(height: 32),
+        const Icon(Icons.phone_android, size: 72, color: Brand.neonYellow),
+        const SizedBox(height: 12),
+        const GameTitle('Pasa el celular del host'),
+        const SizedBox(height: 12),
+        GameMessage(
+          team != null
+              ? 'Dáselo a alguien que NO sea de ${team.name}: no debe ver la canción.'
+              : 'Dáselo a alguien que no vaya a responder esta ronda.',
+        ),
+        const SizedBox(height: 24),
+        KeyedSubtree(
+          key: _guidePass,
+          child: GameButton(
+            key: const Key('pass-ready'),
+            label: 'Ya tengo el celular',
+            icon: Icons.visibility,
+            filled: true,
+            chevrons: true,
+            onPressed: () async =>
+                setState(() => _passedTurn = turn.turnNumber),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _startTimer() =>
+      unawaited(guarded(context, () => widget.send('host:start_timer')));
+
+  GuideStep? _guideStep(HostState s, bool covered, bool paused) {
+    final turn = s.currentTurn;
+    if (!s.settings.guidedTour ||
+        turn == null ||
+        turn.turnNumber > s.teams.length) {
+      return null;
+    }
+    if (covered) {
+      return const GuideStep(
+        'pass',
+        'Modo «Pasar el host»: no hay un host fijo. Al empezar cada turno el celular del host pasa a un jugador '
+            'de otro equipo, así el que adivina no ve la canción. Quien lo reciba toca «Ya tengo el celular».',
+        target: _guidePass,
+      );
+    }
+    final trivia = s.settings.gameMode == GameMode.trivia;
+    final pass = s.settings.passHost
+        ? ' Luego pasa el celular a alguien que no juegue el próximo turno.'
+        : '';
+    return switch (s.status) {
+      MatchStatus.turnAudioPlayback => GuideStep(
+        'audio',
+        trivia
+            ? 'Eres el host: toca «Reproducir canción» para que todos la escuchen. '
+                  'Los equipos pulsan ¡RESPONDER! en su celular: el primero gana el turno.'
+            : 'Eres el host: toca «Reproducir canción» para que todos la escuchen. '
+                  'Cuando terminen, toca «Cerrar y empezar».',
+        target: _guideAction,
+      ),
+      // Id por turno: cada turno pausado de la primera ronda vuelve a mostrar el paso (y a arrancar el timer).
+      MatchStatus.turnGuessingTimer => GuideStep(
+        'grade-${turn.turnNumber}',
+        'El equipo dice en voz alta el título y el artista. Califica: Sí (ambos), Parcial (uno) o No.'
+            '${paused ? ' Los ${s.settings.turnTimerSeconds} s empiezan a correr cuando toques «Entendido».' : ''}',
+        target: _guideAction,
+        onDone: paused ? _startTimer : null,
+      ),
+      MatchStatus.teamPlacement => const GuideStep(
+        'placement',
+        'El equipo coloca la canción por año en su línea del tiempo desde su celular. Aquí la ves.',
+        target: _guideTimeline,
+      ),
+      MatchStatus.bonusDecision => const GuideStep(
+        'bonus',
+        '¡Acertó! El equipo decide si intenta adivinar el álbum por puntos extra.',
+        target: _guideAction,
+      ),
+      MatchStatus.hostBonusGrading => const GuideStep(
+        'bonusGrade',
+        'El equipo dice el nombre del álbum: toca Aprobar o Rechazar.',
+        target: _guideAction,
+      ),
+      MatchStatus.stealWindow => const GuideStep(
+        'steal',
+        'Falló: los otros equipos tienen 5 s para gastar una ficha de skip y robar la canción. '
+            'Si nadie roba, toca «Nadie roba».',
+        target: _guideAction,
+      ),
+      MatchStatus.triviaBuzz => const GuideStep(
+        'buzz',
+        'Nadie ha pulsado ¡RESPONDER! todavía. Si nadie la sabe, toca «Nadie responde».',
+        target: _guideAction,
+      ),
+      MatchStatus.hostStealGrading => const GuideStep(
+        'stealGrade',
+        'Un equipo roba: debe decir título y artista. Toca Aprobar o Rechazar.',
+        target: _guideAction,
+      ),
+      MatchStatus.stealPlacement => const GuideStep(
+        'stealPlacement',
+        'El ladrón coloca la carta robada en su línea del tiempo.',
+        target: _guideTimeline,
+      ),
+      MatchStatus.turnSummary => GuideStep(
+        'summary',
+        'Revisa el resultado y toca «Siguiente turno».$pass',
+        target: _guideAction,
+      ),
+      _ => null,
+    };
+  }
+
+  Widget _body(
+    HostState s,
+    TurnState? turn,
+    TeamInfo? team,
+    TrackInfo? track,
+    ThemeData theme,
+  ) {
     final stealer = _teamOf(s, turn?.stealerTeamId);
     final Widget action = switch (s.status) {
       MatchStatus.lobby => const SizedBox.shrink(),
@@ -110,10 +266,25 @@ class _HostGameScreenState extends State<HostGameScreen> {
         chevrons: true,
         onPressed: _openEmbed,
       ),
-      MatchStatus.turnGuessingTimer => _GradeButtons(
-        endsAt: turn?.timerEndsAt,
-        serverNow: s.serverNow,
-        onGrade: (g) => widget.send('host:grade_turn', {'grade': g}),
+      MatchStatus.turnGuessingTimer => Column(
+        children: [
+          // Recorrido guiado: timer pausado; respaldo visible por si el paso se cerró sin arrancarlo.
+          if (turn?.timerEndsAt == null) ...[
+            GameButton(
+              key: const Key('start-timer'),
+              label: 'Iniciar tiempo (${s.settings.turnTimerSeconds} s)',
+              icon: Icons.timer,
+              color: Brand.electricCyan,
+              onPressed: () => widget.send('host:start_timer'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          _GradeButtons(
+            endsAt: turn?.timerEndsAt,
+            serverNow: s.serverNow,
+            onGrade: (g) => widget.send('host:grade_turn', {'grade': g}),
+          ),
+        ],
       ),
       MatchStatus.teamPlacement => Column(
         children: [
@@ -264,10 +435,13 @@ class _HostGameScreenState extends State<HostGameScreen> {
         const SizedBox(height: 12),
         if (track != null) PopIn(child: GameCassette(track: track)),
         const SizedBox(height: 12),
-        GameSwitcher(
-          child: KeyedSubtree(
-            key: ValueKey('${s.status.name}-${turn?.stealerTeamId}'),
-            child: action,
+        KeyedSubtree(
+          key: _guideAction,
+          child: GameSwitcher(
+            child: KeyedSubtree(
+              key: ValueKey('${s.status.name}-${turn?.stealerTeamId}'),
+              child: action,
+            ),
           ),
         ),
         if (shown != null) ...[
@@ -276,13 +450,16 @@ class _HostGameScreenState extends State<HostGameScreen> {
             'Línea del tiempo de ${shown.name}',
             style: theme.textTheme.titleSmall,
           ),
-          TimelineView(
-            key: ValueKey(shown.teamId),
-            cards: shown.timeline,
-            interactive: false,
-            selectedSlot: slotStillPending(s.status)
-                ? turn?.selectedSlotIndex
-                : null,
+          KeyedSubtree(
+            key: _guideTimeline,
+            child: TimelineView(
+              key: ValueKey(shown.teamId),
+              cards: shown.timeline,
+              interactive: false,
+              selectedSlot: slotStillPending(s.status)
+                  ? turn?.selectedSlotIndex
+                  : null,
+            ),
           ),
         ],
       ],

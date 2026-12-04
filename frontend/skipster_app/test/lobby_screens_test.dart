@@ -524,6 +524,13 @@ void main() {
     // Las secciones de ajustes arrancan cerradas.
     expect(find.text('Objetivo de puntos'), findsNothing);
     expect(find.text('Trivia'), findsNothing);
+    // Recorrido guiado y pasar el host: visibles fuera de las secciones.
+    await _tapVisible(tester, find.byKey(const Key('guidedTour')));
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['settings'], {'guidedTour': true});
+    await _tapVisible(tester, find.byKey(const Key('passHost')));
+    await tester.pump();
+    expect((t.emitted.last.data! as Map)['settings'], {'passHost': true});
     await _tapVisible(tester, find.text('Modo de juego'));
     await _tapVisible(tester, find.text('Objetivos y tiempo'));
     await tester.pump(const Duration(milliseconds: 400));

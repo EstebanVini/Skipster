@@ -93,7 +93,7 @@ LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
      ▼               ▼                ▼                ▼
 ┌─────────┐   ┌────────────┐   ┌─────────────┐   ┌────────────────────┐
 │  Redis  │   │ PostgreSQL │   │   MongoDB   │   │ Cloudflare Worker  │
-│ caché y │   │ catálogo:  │   │ partidas en │   │ lee playlists del  │
+│ cupos y │   │ catálogo:  │   │ partidas en │   │ lee playlists del  │
 │  rate   │   │ playlists, │   │  curso (TTL │   │ embed público de   │
 │  limit  │   │ canciones, │   │    24 h)    │   │ Spotify (con llave │
 │         │   │ jugadores  │   │             │   │ secreta)           │
@@ -114,7 +114,7 @@ LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
 | :-- | :-- | :-- |
 | **PostgreSQL 16** (Prisma) | `playlists`, `tracks`, `playlist_tracks`, `players`, `player_playlists` | Catálogo relacional que se reutiliza entre partidas; las migraciones están versionadas. |
 | **MongoDB 7** (driver oficial) | Colección `matches`: un documento por sala con equipos, líneas del tiempo, mazo y turno actual | El estado de la partida es un documento anidado que se lee y reemplaza entero en cada acción. Índice único en `roomCode` e índice TTL que borra salas sin actividad en 24 h. |
-| **Redis 7** (ioredis) | `playlist:{id}` (24 h), `track:enrich:{id}` (7 días), contadores `ratelimit:*` | Caché rápida y límites de tráfico. Sin persistencia y con comandos peligrosos deshabilitados. |
+| **Redis 7** (ioredis) | Solo contadores `ratelimit:*` (tráfico y cupos de iTunes/Deezer) | Límites de tráfico; **no guarda datos de canciones ni playlists** (se leen siempre de PostgreSQL). Sin persistencia y con comandos peligrosos deshabilitados. |
 
 ---
 
@@ -240,18 +240,16 @@ Así funciona `POST /api/playlists/import`:
 ```text
 URL de Spotify ──regex──► playlistId
       │
-      ├─ 1. Redis  playlist:{id}            → si existe, responde al instante
-      ├─ 2. PostgreSQL (sincronizada < 24 h) → recalienta Redis y responde
-      └─ 3. Cloudflare Worker (X-Worker-Key) → lista de canciones
+      ├─ 1. PostgreSQL (sincronizada < 24 h) → responde
+      └─ 2. Cloudflare Worker (X-Worker-Key) → lista de canciones
                 │
                 ▼
-      Enriquecimiento (5 en paralelo) por cada canción:
-        caché Redis track:enrich:{id} → iTunes Search API → Deezer (fallback)
-        → álbum, año de lanzamiento y portada
+      Inserta las canciones nuevas (is_playable = false) y responde (~1 s)
+      Registra al dueño de la playlist como jugador
                 │
                 ▼
-      Upsert en PostgreSQL · is_playable = tiene año válido
-      Registra al dueño de la playlist como jugador · cachea el resumen en Redis
+      En segundo plano: iTunes Search API → Deezer (fallback)
+        → álbum, año de lanzamiento y portada · is_playable = tiene año válido
 ```
 
 - **Cuotas de proveedores.** Hay un límite global en Redis para no rebasar los límites públicos de iTunes (~20 req/min) ni de Deezer. Un fallo por límite **no** se cachea como "sin datos".
@@ -361,7 +359,7 @@ Skipster se construyó **fase por fase** con Claude Code, a partir de un documen
 | Fase | Contenido |
 | :-- | :-- |
 | 0 | Infraestructura: Docker Compose, esqueletos de backend y Flutter, `/health` |
-| 1 | Pipeline musical: Worker, enriquecimiento iTunes/Deezer, caché por niveles |
+| 1 | Pipeline musical: Worker, enriquecimiento iTunes/Deezer en segundo plano |
 | 2 | Motor de juego, sockets, sanitización y timers (el contrato queda congelado aquí) |
 | 3 | Frontend: router, socket con reconexión, Home y lobbies |
 | 4 | Frontend: reproductor de Spotify, consola del Host, línea del tiempo, skip, bono y podio |

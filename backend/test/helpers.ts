@@ -22,7 +22,8 @@ export function lobby(settings: Partial<Match["settings"]> = {}): Match {
     hostSocketId: null,
     hostToken: "00000000-0000-4000-8000-000000000000",
     status: "LOBBY",
-    settings: settingsSchema.parse(settings),
+    // Los tests usan el timer inmediato salvo que pidan el recorrido guiado.
+    settings: settingsSchema.parse({ guidedTour: false, ...settings }),
     teams: [],
     deck: { remaining: [], usedTrackIds: [] },
     currentTurn: null,

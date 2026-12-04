@@ -105,3 +105,27 @@ test("enrichPlaylistInBackground: enriquece solo su playlist, una tarea a la vez
   assert.equal(rows[2]!.enrichmentAttempts, 1); // "Song 9" no existe: un solo intento, no se repite dentro de la tarea
   assert.ok(calls >= 3);
 });
+
+test("getPlayableTracks: la misma canción en dos playlists con otro spotifyId sale una vez, con el año más antiguo", async () => {
+  const { getPlayableTracks } = await import("../../src/modules/music/playlistService.js");
+  const ids = [`${tag}r`, `${tag}o`, `${tag}x`];
+  await prisma.track.createMany({
+    data: [
+      { spotifyId: ids[0]!, title: "Here Comes - 2009 Remaster", artist: "Beat", releaseYear: 2009, isPlayable: true },
+      { spotifyId: ids[1]!, title: "Here Comes", artist: "Beat", releaseYear: 1969, isPlayable: true },
+      { spotifyId: ids[2]!, title: "Otra", artist: "Beat", releaseYear: 1970, isPlayable: true },
+    ],
+  });
+  await prisma.playlistTrack.createMany({
+    data: [
+      { playlistId: PL1, trackSpotifyId: ids[0]! },
+      { playlistId: PL2, trackSpotifyId: ids[1]! },
+      { playlistId: PL2, trackSpotifyId: ids[2]! },
+    ],
+  });
+  const deck = (await getPlayableTracks([PL1, PL2])).filter((t) => t.artist === "Beat");
+  assert.equal(deck.length, 2);
+  const song = deck.find((t) => t.title.startsWith("Here Comes"))!;
+  assert.equal(song.releaseYear, 1969);
+  assert.deepEqual([...song.playlistIds].sort(), [PL1, PL2].sort());
+});

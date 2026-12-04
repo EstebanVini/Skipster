@@ -32,7 +32,8 @@ export type Action =
   | { type: "STEAL"; teamId: string }
   | { type: "GRADE_STEAL"; approved: boolean }
   | { type: "STEAL_EXPIRED" }
-  | { type: "NEXT_TURN" };
+  | { type: "NEXT_TURN" }
+  | { type: "START_TIMER" };
 
 export type Result = { ok: true; match: Match } | { ok: false; code: string; message: string };
 
@@ -131,6 +132,13 @@ function startTurn(m: Match, teamIndex: number, turnNumber: number) {
     stealSlotIndex: null,
     stealTimelineCorrect: null,
   };
+}
+
+/** Arranca el timer de adivinanza; en la primera ronda con recorrido guiado queda pausado (host:start_timer). */
+function startGuessing(m: Match, turn: Turn, now: Date) {
+  m.status = "TURN_GUESSING_TIMER";
+  const paused = m.settings.guidedTour && turn.turnNumber <= m.teams.length;
+  turn.timerEndsAt = paused ? null : new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
 }
 
 /** Abre el robo con su cuenta atrás de 5 s; el servidor avanza solo al vencer (STEAL_EXPIRED). */
@@ -282,8 +290,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
         m.status = "TRIVIA_BUZZ";
         return { ok: true, match: m };
       }
-      m.status = "TURN_GUESSING_TIMER";
-      turn.timerEndsAt = new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
+      startGuessing(m, turn, now);
       return { ok: true, match: m };
 
     case "BUZZ": {
@@ -293,8 +300,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
       const idx = m.teams.findIndex((t) => t.teamId === action.teamId);
       if (idx < 0) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
       turn.activeTeamIndex = idx;
-      m.status = "TURN_GUESSING_TIMER";
-      turn.timerEndsAt = new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
+      startGuessing(m, turn, now);
       return { ok: true, match: m };
     }
 
@@ -316,9 +322,10 @@ export function apply(match: Match, action: Action, now: Date): Result {
 
     case "GRADE_TURN":
       // El host califica mientras corre el timer; calificar lo detiene.
-      if (!expect("TURN_GUESSING_TIMER") || !turn?.timerEndsAt) return wrongState();
+      if (!expect("TURN_GUESSING_TIMER") || !turn) return wrongState();
       // Una calificación que llega tras vencer el tiempo (antes de que corra TIMER_EXPIRED) cuenta como NO.
-      turn.hostGrade = now.getTime() >= turn.timerEndsAt.getTime() ? "NO" : action.grade;
+      // Con el timer pausado (recorrido guiado) se puede calificar igual.
+      turn.hostGrade = turn.timerEndsAt && now.getTime() >= turn.timerEndsAt.getTime() ? "NO" : action.grade;
       turn.timerEndsAt = null;
       // NO: sin colocación ni carta ni puntos; se abre el robo.
       if (turn.hostGrade === "NO") {
@@ -329,6 +336,12 @@ export function apply(match: Match, action: Action, now: Date): Result {
         if (turn.hostGrade === "YES" && activeTeam) activeTeam.skips++;
         m.status = "TEAM_PLACEMENT";
       }
+      return { ok: true, match: m };
+
+    case "START_TIMER":
+      if (!expect("TURN_GUESSING_TIMER") || !turn) return wrongState();
+      // Idempotente: si ya corre (otro dispositivo del host lo arrancó) no se reinicia.
+      turn.timerEndsAt ??= new Date(now.getTime() + m.settings.turnTimerSeconds * 1000);
       return { ok: true, match: m };
 
     case "TIMER_EXPIRED":

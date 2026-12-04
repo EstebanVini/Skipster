@@ -15,6 +15,8 @@ Map<String, Object?> settings() => {
   'pointsBonusWin': 50,
   'pointsBonusFail': -25,
   'pointsStealWin': 50,
+  'guidedTour': false,
+  'passHost': false,
   'pointsStealFail': -25,
 };
 

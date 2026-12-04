@@ -91,14 +91,37 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
   const rows = await prisma.track.findMany({
     where: { isPlayable: true, releaseYear: { not: null }, playlists: { some: { playlistId: { in: playlistIds } } } },
     include: { playlists: { where: { playlistId: { in: playlistIds } }, select: { playlistId: true } } },
+    // Al deduplicar gana la versión más antigua (la original, no el remaster/recopilatorio).
+    orderBy: [{ releaseYear: "asc" }, { spotifyId: "asc" }],
   });
-  return rows.map((r) => ({
-    spotifyId: r.spotifyId,
-    title: r.title,
-    artist: r.artist,
-    album: r.album,
-    releaseYear: r.releaseYear!,
-    coverUrl: r.coverUrl,
-    playlistIds: r.playlists.map((p) => p.playlistId),
-  }));
+  // La misma canción puede venir con otro spotifyId (single/álbum/remaster) en otra playlist: una sola carta por partida.
+  const bySong = new Map<string, DeckTrack>();
+  for (const r of rows) {
+    const playlistIds = r.playlists.map((p) => p.playlistId);
+    const key = songKey(r.title, r.artist);
+    const seen = bySong.get(key);
+    if (seen) {
+      seen.playlistIds = [...new Set([...seen.playlistIds, ...playlistIds])];
+      continue;
+    }
+    bySong.set(key, {
+      spotifyId: r.spotifyId,
+      title: r.title,
+      artist: r.artist,
+      album: r.album,
+      releaseYear: r.releaseYear!,
+      coverUrl: r.coverUrl,
+      playlistIds,
+    });
+  }
+  return [...bySong.values()];
+}
+
+/** Clave de canción: título sin "(…)", "[…]" ni " - Remastered…" + primer artista; sin acentos ni signos. */
+export function songKey(title: string, artist: string): string {
+  const norm = (x: string) =>
+    x.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const t = title.replace(/\s*[([].*?[)\]]/g, "").split(" - ")[0]!;
+  const a = artist.split(/,|&| feat\.?| ft\.?| x /i)[0]!;
+  return `${norm(t)}|${norm(a)}`;
 }

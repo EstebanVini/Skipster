@@ -144,6 +144,11 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
 
   await ack(host, "host:embed_closed", { roomCode });
   h = await hostState.until((v) => v.status === "TURN_GUESSING_TIMER");
+  // Recorrido guiado (activo por defecto): en la primera ronda el timer espera a host:start_timer.
+  assert.equal(h.currentTurn!.timerEndsAt, null);
+  assert.equal((await ack(red.s, "host:start_timer", { roomCode })).code, "FORBIDDEN");
+  assert.equal((await ack(host, "host:start_timer", { roomCode })).ok, true);
+  h = await hostState.until((v) => v.currentTurn?.timerEndsAt != null);
   assert.ok(h.currentTurn!.timerEndsAt! > Date.now());
 
   const tl = h.teams.find((t) => t.teamId === active.teamId)!.timeline;
@@ -363,7 +368,7 @@ test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expira
   const host = await client();
   const hostState = track<HostView>(host, "room:state_host");
   await ack(host, "room:join_host", { roomCode, hostToken });
-  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { gameMode: "TRIVIA" } })).ok, true);
+  assert.equal((await ack(host, "host:update_settings", { roomCode, settings: { gameMode: "TRIVIA", guidedTour: false } })).ok, true);
   const teams = await Promise.all(
     [1, 2].map(async (n) => {
       const s = await client();

@@ -658,3 +658,33 @@ test("robo con ficha permitido aunque el equipo esté en negativo", () => {
   const r = apply(m, { type: "STEAL", teamId: "B" }, new Date(2_000));
   assert.equal(r.ok, true);
 });
+
+test("recorrido guiado: 1.ª ronda con timer pausado hasta START_TIMER; desde la 2.ª corre solo", () => {
+  let m = started([track("b", 2001), track("c", 2002), track("d", 2003)], track("a", 1995), { guidedTour: true });
+  m = must(m, { type: "EMBED_CLOSED" }, new Date(0));
+  assert.equal(m.status, "TURN_GUESSING_TIMER");
+  assert.equal(m.currentTurn?.timerEndsAt, null);
+  assert.equal((apply(m, { type: "TIMER_EXPIRED" }, new Date(99_000)) as { code: string }).code, "INVALID_STATE");
+  const graded = must(m, { type: "GRADE_TURN", grade: "YES" }, new Date(99_000)); // pausado: calificar vale
+  assert.equal(graded.currentTurn?.hostGrade, "YES");
+  m = must(m, { type: "START_TIMER" }, new Date(1_000));
+  assert.equal(m.currentTurn?.timerEndsAt?.getTime(), 1_000 + m.settings.turnTimerSeconds * 1000);
+  const again = must(m, { type: "START_TIMER" }, new Date(5_000)); // idempotente
+  assert.equal(again.currentTurn?.timerEndsAt?.getTime(), m.currentTurn?.timerEndsAt?.getTime());
+  // Turnos 1 y 2 (2 equipos) pausados; el 3 ya no.
+  m = must(m, { type: "GRADE_TURN", grade: "NO" }, new Date(2_000));
+  m = must(m, { type: "NEXT_TURN" }, new Date(3_000));
+  m = must(m, { type: "EMBED_CLOSED" }, new Date(3_000));
+  assert.equal(m.currentTurn?.turnNumber, 2);
+  assert.equal(m.currentTurn?.timerEndsAt, null);
+  m = must(m, { type: "GRADE_TURN", grade: "NO" }, new Date(4_000));
+  m = must(m, { type: "NEXT_TURN" }, new Date(5_000));
+  m = must(m, { type: "EMBED_CLOSED" }, new Date(5_000));
+  assert.equal(m.currentTurn?.turnNumber, 3);
+  assert.ok(m.currentTurn?.timerEndsAt);
+});
+
+test("START_TIMER fuera de TURN_GUESSING_TIMER es INVALID_STATE", () => {
+  const m = started([], track("a", 1995));
+  assert.equal((apply(m, { type: "START_TIMER" }, new Date()) as { code: string }).code, "INVALID_STATE");
+});

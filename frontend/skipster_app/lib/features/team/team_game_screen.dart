@@ -8,11 +8,18 @@ import '../../shared/widgets/countdown.dart';
 import '../../shared/widgets/game_header.dart';
 import '../../shared/widgets/game_turn_result.dart';
 import '../../shared/widgets/game_widgets.dart';
+import '../../shared/widgets/guide_overlay.dart';
 import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/skip_coins.dart';
 import 'game_over_screen.dart';
 import 'timeline_view.dart';
+
+// Objetivos de la flecha del recorrido guiado.
+const _guideAction = GlobalObjectKey('guide-team-action');
+const _guideSkip = GlobalObjectKey('guide-team-skip');
+const _guideCoins = GlobalObjectKey('guide-team-coins');
+const _guideTimeline = GlobalObjectKey('guide-team-timeline');
 
 /// Vista de partida del Equipo: controles solo para el equipo activo y el estado correcto.
 class TeamGameScreen extends StatelessWidget {
@@ -204,77 +211,162 @@ class TeamGameScreen extends StatelessWidget {
       MatchStatus.gameOver => const SizedBox.shrink(),
     };
 
-    return ResponsiveBody(
-      maxWidth: 900,
-      children: [
-        GameHeader(
-          teams: s.teams,
-          targetCards: s.settings.targetTimelineLength,
-          activeTeamId: turn?.activeTeamId,
-          myTeamId: s.myTeamId,
-        ),
-        const SizedBox(height: 16),
-        Text(
-          who,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontFamily: Brand.fontHeading,
-            fontWeight: FontWeight.w900,
-            fontSize: 24,
-            color: Brand.white,
+    return GuideOverlay(
+      scope: '${s.roomCode}:team',
+      step: _guideStep(
+        s,
+        isMine: isMine,
+        buzzOpen: buzzOpen,
+        iAmStealer: iAmStealer,
+      ),
+      child: ResponsiveBody(
+        maxWidth: 900,
+        children: [
+          GameHeader(
+            teams: s.teams,
+            targetCards: s.settings.targetTimelineLength,
+            activeTeamId: turn?.activeTeamId,
+            myTeamId: s.myTeamId,
           ),
-        ),
-        const SizedBox(height: 8),
-        GameSwitcher(
-          child: KeyedSubtree(
-            key: ValueKey('${s.status.name}-${turn?.stealerTeamId}'),
-            child: body,
-          ),
-        ),
-        if (mine != null) ...[
-          const SizedBox(height: 8),
-          Center(
-            child: SkipCoins(
-              key: const Key('my-skips'),
-              count: mine.skips,
-              used: mine.skipsUsed,
-              size: 40,
-              showUsed: true,
+          const SizedBox(height: 16),
+          Text(
+            who,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: Brand.fontHeading,
+              fontWeight: FontWeight.w900,
+              fontSize: 24,
+              color: Brand.white,
             ),
           ),
-        ],
-        if (canSkip) ...[
-          const SizedBox(height: 12),
-          GameButton(
-            key: const Key('skip'),
-            label: turn.skipUsed
-                ? 'Skip usado'
-                : skips > 0
-                ? 'Skip (usa 1 ficha)'
-                : 'Skip −$penalty pts (sin fichas)',
-            icon: Icons.skip_next,
-            color: Brand.punkMagenta,
-            wiggle: true,
-            onPressed: turn.skipUsed ? null : () => send('team:use_skip'),
+          const SizedBox(height: 8),
+          KeyedSubtree(
+            key: _guideAction,
+            child: GameSwitcher(
+              child: KeyedSubtree(
+                key: ValueKey('${s.status.name}-${turn?.stealerTeamId}'),
+                child: body,
+              ),
+            ),
           ),
+          if (mine != null) ...[
+            const SizedBox(height: 8),
+            Center(
+              key: _guideCoins,
+              child: SkipCoins(
+                key: const Key('my-skips'),
+                count: mine.skips,
+                used: mine.skipsUsed,
+                size: 40,
+                showUsed: true,
+              ),
+            ),
+          ],
+          if (canSkip) ...[
+            const SizedBox(height: 12),
+            KeyedSubtree(
+              key: _guideSkip,
+              child: GameButton(
+                key: const Key('skip'),
+                label: turn.skipUsed
+                    ? 'Skip usado'
+                    : skips > 0
+                    ? 'Skip (usa 1 ficha)'
+                    : 'Skip −$penalty pts (sin fichas)',
+                icon: Icons.skip_next,
+                color: Brand.punkMagenta,
+                wiggle: true,
+                onPressed: turn.skipUsed ? null : () => send('team:use_skip'),
+              ),
+            ),
+          ],
+          if (mine != null) ...[
+            const SizedBox(height: 16),
+            Text('Tu línea del tiempo', style: theme.textTheme.titleSmall),
+            KeyedSubtree(
+              key: _guideTimeline,
+              child: TimelineView(
+                key: ValueKey(mine.teamId),
+                cards: mine.timeline,
+                interactive:
+                    (isMine && s.status == MatchStatus.teamPlacement) ||
+                    (iAmStealer && s.status == MatchStatus.stealPlacement),
+                selectedSlot: slotStillPending(s.status)
+                    ? turn?.selectedSlotIndex
+                    : null,
+                onSelect: (i) => _select(context, i),
+              ),
+            ),
+          ],
         ],
-        if (mine != null) ...[
-          const SizedBox(height: 16),
-          Text('Tu línea del tiempo', style: theme.textTheme.titleSmall),
-          TimelineView(
-            key: ValueKey(mine.teamId),
-            cards: mine.timeline,
-            interactive:
-                (isMine && s.status == MatchStatus.teamPlacement) ||
-                (iAmStealer && s.status == MatchStatus.stealPlacement),
-            selectedSlot: slotStillPending(s.status)
-                ? turn?.selectedSlotIndex
-                : null,
-            onSelect: (i) => _select(context, i),
-          ),
-        ],
-      ],
+      ),
     );
+  }
+
+  /// Paso del recorrido guiado (solo en la primera ronda).
+  GuideStep? _guideStep(
+    TeamState s, {
+    required bool isMine,
+    required bool buzzOpen,
+    required bool iAmStealer,
+  }) {
+    final turn = s.currentTurn;
+    if (!s.settings.guidedTour ||
+        turn == null ||
+        turn.turnNumber > s.teams.length) {
+      return null;
+    }
+    return switch (s.status) {
+      MatchStatus.turnAudioPlayback when buzzOpen => const GuideStep(
+        'buzz',
+        'Trivia: cuando sepas la canción pulsa ¡RESPONDER!. El primero en pulsar gana el turno.',
+        target: _guideAction,
+      ),
+      MatchStatus.turnAudioPlayback when isMine => const GuideStep(
+        'audio-mine',
+        '¡Es tu turno! Escucha la canción que reproduce el host. Si no la conoces, toca Skip: '
+            'gasta una ficha de skip (o puntos si no tienes).',
+        target: _guideSkip,
+      ),
+      MatchStatus.turnAudioPlayback => const GuideStep(
+        'audio-other',
+        'Escucha también: si el otro equipo falla podrás robarle la canción gastando una ficha de skip. '
+            'Aquí ves tus fichas.',
+        target: _guideCoins,
+      ),
+      MatchStatus.turnGuessingTimer when isMine => const GuideStep(
+        'guess',
+        'Di en voz alta el título y el artista. El host te califica.',
+        target: _guideAction,
+      ),
+      MatchStatus.teamPlacement when isMine => const GuideStep(
+        'place',
+        'Toca una carta de tu línea del tiempo y elige «Antes» o «Después» según el año de la canción.',
+        target: _guideTimeline,
+      ),
+      MatchStatus.bonusDecision when isMine => const GuideStep(
+        'bonus',
+        '¡Bono! Si sabes el álbum, intenta adivinarlo por puntos extra; si no, pasa. La carta ya es tuya.',
+        target: _guideAction,
+      ),
+      MatchStatus.stealWindow when !isMine => const GuideStep(
+        'steal',
+        '¡Rápido, 5 s! Si sabes título y artista, gasta 1 ficha de skip y roba la canción.',
+        target: _guideAction,
+      ),
+      MatchStatus.stealPlacement when iAmStealer => const GuideStep(
+        'steal-place',
+        'Coloca la carta robada en tu línea del tiempo.',
+        target: _guideTimeline,
+      ),
+      MatchStatus.turnSummary => GuideStep(
+        'summary',
+        'Ganas una ficha de skip con cada «Sí» o robo aprobado; úsalas para saltar canciones o robar.'
+            '${s.settings.passHost ? ' Si te pasan el celular del host, tú reproduces y calificas el turno del otro equipo.' : ''}',
+        target: _guideCoins,
+      ),
+      _ => null,
+    };
   }
 
   /// Ventana de robo: cuenta atrás de 5 s para todos; robar cuesta 1 ficha de skip.

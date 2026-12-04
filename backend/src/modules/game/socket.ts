@@ -261,6 +261,7 @@ export function createGameServer(io: Server) {
       "team:steal": () => ({ type: "STEAL", teamId }),
       "host:grade_steal": () => ({ type: "GRADE_STEAL", approved: p.approved as boolean }),
       "host:next_turn": () => ({ type: "NEXT_TURN" }),
+      "host:start_timer": () => ({ type: "START_TIMER" }),
       "host:kick_team": () => ({ type: "KICK_TEAM", teamId: p.teamId as string }),
       "host:update_settings": () => ({ type: "UPDATE_SETTINGS", settings: p.settings as Record<string, unknown> }),
     };

@@ -30,7 +30,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    # Sin persistencia: solo caché y rate limiting. Comandos peligrosos deshabilitados.
+    # Sin persistencia: solo rate limiting y cupos de proveedores (sin caché de datos). Comandos peligrosos deshabilitados.
     command: >
       redis-server --requirepass ${REDIS_PASSWORD:?define REDIS_PASSWORD en .env}
       --save "" --appendonly no

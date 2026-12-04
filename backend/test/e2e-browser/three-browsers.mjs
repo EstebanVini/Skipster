@@ -89,6 +89,8 @@ if(run('A')){
   check('A1 home sin ajustes (CREAR PARTIDA directo)', !/Ajustes de la partida/.test(home) && /CREAR PARTIDA/.test(home));
   const code=await createRoom(h);
   check('A1 crear partida lleva al lobby del host', /^SKP-\d{4}$/.test(code));
+  const lob0=await bodyOf(h);
+  check('A2 lobby: secciones plegadas por defecto y switches "Recorrido guiado" (activo) y "Pasar el host" visibles', !/Condición de victoria/.test(lob0)&&/Recorrido guiado/.test(lob0)&&/Pasar el host/.test(lob0));
   await openSections(h);
   let lob=await bodyOf(h);
   check('A2 lobby host muestra ajustes (modo, victoria, objetivos, segundos)', /Condición de victoria/.test(lob)&&/Objetivo de puntos 1000/.test(lob)&&/Objetivo de cartas 10/.test(lob)&&/Segundos por turno 30/.test(lob));
@@ -138,9 +140,11 @@ async function game(mode){
   const T=mode==='TRIVIA', P=T?'C':'B';
   const host=await open(URL+'/','host'+mode);
   const code=await createRoom(host);
-  await setupSettings(host,{trivia:T,cards:T?2:3,secs:10});
+  const SECS=T?10:20; // Clásica: margen para el paso guiado + calificar antes de que venza
+  await setupSettings(host,{trivia:T,cards:T?2:3,secs:SECS});
+  if(!T){ await host.getByRole('switch',{name:/Pasar el host/}).click(); await sleep(800); check(P+' lobby: switch "Pasar el host" activado', /Pasar el host[^\n]*\[checked\]|checked[^\n]*Pasar el host/.test(await bodyOf(host))); } // Clásica: sin host fijo
   const lob=await bodyOf(host);
-  check(P+' ajustes aplicados en lobby (cartas '+(T?2:3)+', 10 s'+(T?', Trivia':'')+')', new RegExp('Objetivo de cartas '+(T?2:3)).test(lob)&&/Segundos por turno 10/.test(lob)&&(!T||/Trivia: sin turnos fijos/.test(lob)));
+  check(P+' ajustes aplicados en lobby (cartas '+(T?2:3)+', '+SECS+' s'+(T?', Trivia':'')+')', new RegExp('Objetivo de cartas '+(T?2:3)).test(lob)&&new RegExp('Segundos por turno '+SECS).test(lob)&&(!T||/Trivia: sin turnos fijos/.test(lob)));
   const names=[null,'Los Punks'];
   const teams=[]; for(const [i,n] of names.entries()) teams.push(await joinTeam(code,n,P+'team'+i));
   const NM=['Equipo 1','Los Punks'];
@@ -160,7 +164,28 @@ async function game(mode){
   let over=false;
   for(let it=0;it<400&&!over;it++){
     await sleep(900);
+    // ---- recorrido guiado: cada paso se lee y se cierra antes de seguir jugando
+    let guided=false;
+    for(const [pi,pg] of [host,...teams].entries()){
+      if(!(await vis(pg,'button','Entendido'))) continue;
+      const gb=await bodyOf(pg), hb0=await bodyOf(host);
+      const tn=hb0.match(/Turno (\d+)/); if(tn&&+tn[1]>2) ctx.tourLate=true;
+      if(pi===0) ctx.tourHost=true; else ctx.tourTeam=true;
+      await shot(pg,'guide-'+(pi===0?'host':'team'));
+      const paused=pi===0&&/empiezan a correr/.test(gb);
+      if(paused) ctx.pausedN=(ctx.pausedN||0)+1;
+      if(paused&&!ctx.pauseChecked) check(P+' recorrido: el timer del host no corre mientras ve el paso', !/\b\d{1,2}s\b/.test(hb0));
+      await pg.getByRole('button',{name:'Entendido'}).first().click({force:true}); guided=true; await sleep(600);
+      if(paused&&!ctx.pauseChecked){ ctx.pauseChecked=true; check(P+' recorrido: «Entendido» arranca el timer', /\b\d{1,2}s\b/.test(await bodyOf(host))); }
+    }
+    if(guided) continue;
     const bh=await bodyOf(host);
+    // ---- pasar el host: la canción queda tapada hasta que alguien recibe el celular
+    if(await vis(host,'button',/Ya tengo el celular/)){
+      ctx.passN=(ctx.passN||0)+1;
+      if(ctx.passN===1) check(P+' pasar el host: la pantalla tapa la siguiente canción', /Pasa el celular del host/.test(bh)&&!/Año: \d{4}/.test(bh)&&!(await vis(host,'button','Reproducir canción')));
+      await host.getByRole('button',{name:/Ya tengo el celular/}).click(); await sleep(900); continue;
+    }
     if(await vis(host,'button','Volver al inicio')){
       over=true; await snap(host,P+'-host-over'); await snap(teams[0],P+'-t0-over');
       check(P+' fin de partida en host y equipos', (await vis(teams[0],'button','Volver al inicio'))&&(await vis(teams[1],'button','Volver al inicio')));
@@ -322,6 +347,11 @@ async function game(mode){
     }
   }
   check(P+' la partida terminó (cartas objetivo alcanzadas)', over);
+  check(P+' recorrido guiado: host y equipos ven pasos en la 1.ª ronda', ctx.tourHost&&ctx.tourTeam);
+  check(P+' recorrido guiado: sin pasos desde la ronda 2', !ctx.tourLate);
+  check(P+' recorrido: timer pausado comprobado', !!ctx.pauseChecked);
+  if(!T) check(P+' recorrido: los 2 turnos de la 1.ª ronda esperan al host ('+ctx.pausedN+')', (ctx.pausedN||0)>=2);
+  if(!T) check(P+' pasar el host: tapa la canción en cada turno ('+ctx.passN+')', (ctx.passN||0)>=4);
   console.log('--- LOG '+mode+'\n'+log.splice(0).join('\n'));
 }
 if(run('B')) await game('CLASSIC');

@@ -199,9 +199,9 @@ Skipster/
 
 ### 5.2 Flujo de Ingesta y Caché (`POST /api/playlists/import`)
 1. Extraer `playlistId` de la URL con regex `/playlist\/([a-zA-Z0-9]+)/`.
-2. **Nivel 1 (Redis):** Buscar clave `playlist:{playlistId}`. Si existe, retornar inmediatamente.
-3. **Nivel 2 (PostgreSQL):** Buscar en tabla `playlists` si fue sincronizada hace menos de 24 horas. Si sí, cargar en Redis y retornar.
-4. **Nivel 3 (Cloudflare Worker):** Llamar al Worker (protegido por Rate Limiter en Redis para evitar abuso).
+2. **Sin caché en Redis** (cambios 4 y 6): los datos de playlists y canciones se leen siempre de PostgreSQL, porque las canciones se enriquecen en segundo plano y una caché quedaría desactualizada. Redis solo guarda contadores de rate limiting y cupos de proveedores.
+3. **Nivel 1 (PostgreSQL):** Buscar en tabla `playlists` si fue sincronizada hace menos de 24 horas. Si sí, retornar.
+4. **Nivel 2 (Cloudflare Worker):** Llamar al Worker (protegido por Rate Limiter en Redis para evitar abuso).
 5. **Enriquecimiento de Tracks (concurrencia controlada, ej. 5 a la vez):**
    * Por cada canción, verificar primero si `spotify_track_id` ya existe enriquecido en PostgreSQL.
    * Si no existe, consultar **iTunes Search API**:
@@ -209,7 +209,7 @@ Skipster/
    * Extraer: `album` (`collectionName`), `release_year` (año de `releaseDate`), `cover_url` (`artworkUrl100` escalable a `600x600`).
    * **Fallback (Deezer Public API):** Si iTunes no devuelve coincidencia o falta el año, consultar `GET https://api.deezer.com/search?q=artist:"{artist}" track:"{title}"` y luego `GET https://api.deezer.com/album/{albumId}` para obtener `release_date`.
    * **Calidad de datos:** Marcar con `is_playable = true` solo las canciones que tengan `release_year` válido. Las canciones sin año no entran al mazo del juego (se reporta al usuario cuántas canciones válidas se importaron).
-6. Guardar/actualizar en PostgreSQL y cachear el resultado en Redis (`TTL: 24h`).
+6. Guardar/actualizar en PostgreSQL (el enriquecimiento corre en segundo plano; ver `backgroundEnrich.ts`).
 
 ---
 

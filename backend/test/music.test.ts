@@ -159,3 +159,13 @@ test("cupo (Redis) caído → se saltan los proveedores como transient, sin lanz
   assert.equal(r.transient, true);
   assert.equal(empty.calls.length, 0);
 });
+
+test("songKey: misma canción en versiones distintas comparte clave; canciones distintas no", async () => {
+  const { songKey } = await import("../src/modules/music/playlistService.js");
+  const k = songKey("Mr. Brightside", "The Killers");
+  assert.equal(songKey("Mr. Brightside - Remastered 2019", "The Killers"), k);
+  assert.equal(songKey("Mr Brightside (Live)", "The Killers, Someone"), k);
+  assert.equal(songKey("Canción", "Ánimo feat. X"), songKey("cancion", "animo"));
+  assert.notEqual(songKey("Smile Like You Mean It", "The Killers"), k);
+  assert.notEqual(songKey("Mr. Brightside", "Otro Artista"), k);
+});

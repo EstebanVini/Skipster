@@ -59,6 +59,8 @@ final class RoomSettings {
     this.pointsBonusFail = -25,
     this.pointsStealWin = 50,
     this.pointsStealFail = -25,
+    this.guidedTour = true,
+    this.passHost = false,
   });
 
   final GameMode gameMode;
@@ -81,6 +83,12 @@ final class RoomSettings {
   final int pointsStealWin;
   final int pointsStealFail;
 
+  /// Recorrido guiado en la primera ronda (pausa el timer del host).
+  final bool guidedTour;
+
+  /// El celular del host pasa entre equipos: oculta la canción al iniciar cada turno.
+  final bool passHost;
+
   factory RoomSettings.fromJson(Object? json) => switch (json) {
     {
       'gameMode': Object? gameMode,
@@ -100,6 +108,8 @@ final class RoomSettings {
       'pointsBonusFail': int pointsBonusFail,
       'pointsStealWin': int pointsStealWin,
       'pointsStealFail': int pointsStealFail,
+      'guidedTour': bool guidedTour,
+      'passHost': bool passHost,
     } =>
       RoomSettings(
         gameMode: GameMode.parse(gameMode),
@@ -119,6 +129,8 @@ final class RoomSettings {
         pointsBonusFail: pointsBonusFail,
         pointsStealWin: pointsStealWin,
         pointsStealFail: pointsStealFail,
+        guidedTour: guidedTour,
+        passHost: passHost,
       ),
     _ => throw FormatException('Invalid settings', json),
   };
@@ -141,6 +153,8 @@ final class RoomSettings {
     'pointsBonusFail': pointsBonusFail,
     'pointsStealWin': pointsStealWin,
     'pointsStealFail': pointsStealFail,
+    'guidedTour': guidedTour,
+    'passHost': passHost,
   };
 
   RoomSettings copyWith({
@@ -161,6 +175,8 @@ final class RoomSettings {
     int? pointsBonusFail,
     int? pointsStealWin,
     int? pointsStealFail,
+    bool? guidedTour,
+    bool? passHost,
   }) => RoomSettings(
     gameMode: gameMode ?? this.gameMode,
     deckMode: deckMode ?? this.deckMode,
@@ -179,5 +195,7 @@ final class RoomSettings {
     pointsBonusFail: pointsBonusFail ?? this.pointsBonusFail,
     pointsStealWin: pointsStealWin ?? this.pointsStealWin,
     pointsStealFail: pointsStealFail ?? this.pointsStealFail,
+    guidedTour: guidedTour ?? this.guidedTour,
+    passHost: passHost ?? this.passHost,
   );
 }

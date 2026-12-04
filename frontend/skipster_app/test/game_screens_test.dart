@@ -6,6 +6,7 @@ import 'package:skipster_app/features/host/host_game_screen.dart';
 import 'package:skipster_app/features/team/game_over_screen.dart';
 import 'package:skipster_app/features/team/team_game_screen.dart';
 import 'package:skipster_app/models/models.dart';
+import 'package:skipster_app/shared/widgets/game_widgets.dart';
 
 import 'fixtures.dart';
 
@@ -830,6 +831,114 @@ void main() {
         ('a', 3),
         ('d', 4),
       ]);
+    });
+  });
+
+  group('recorrido guiado y pasar el host', () {
+    // Los pasos vistos se recuerdan por sala: cada test usa su propio roomCode.
+    Map<String, Object?> tour(String room, {bool pass = false}) => {
+      'roomCode': room,
+      'settings': {...settings(), 'guidedTour': true, 'passHost': pass},
+    };
+
+    testWidgets(
+      'host 1.ª ronda: timer pausado muestra el paso y «Entendido» lo arranca',
+      (tester) async {
+        final sent = await _pumpHost(
+          tester,
+          'TURN_GUESSING_TIMER',
+          turnOverrides: {'timerEndsAt': null},
+          extra: tour('SKP-0001'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('guide-bubble')), findsOneWidget);
+        expect(find.textContaining('empiezan a correr'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('guide-ok')));
+        await tester.pump();
+        expect(find.byKey(const Key('guide-bubble')), findsNothing);
+        expect(sent, ['host:start_timer {}']);
+      },
+    );
+
+    testWidgets(
+      '2.º turno pausado de la 1.ª ronda vuelve a mostrar el paso; botón de respaldo',
+      (tester) async {
+        await _pumpHost(
+          tester,
+          'TURN_GUESSING_TIMER',
+          turnOverrides: {'timerEndsAt': null},
+          extra: tour('SKP-0005'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('guide-ok')));
+        await tester.pump();
+        // Turno 2 sobre la misma pantalla (mismo State): el paso reaparece.
+        final sent = await _pumpHost(
+          tester,
+          'TURN_GUESSING_TIMER',
+          turnOverrides: {'timerEndsAt': null, 'turnNumber': 2},
+          extra: tour('SKP-0005'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('guide-bubble')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('start-timer')));
+        await tester.pump();
+        expect(sent, ['host:start_timer {}']);
+      },
+    );
+
+    testWidgets('fuera de la primera ronda o sin recorrido no hay paso', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        'TURN_AUDIO_PLAYBACK',
+        turnOverrides: {'turnNumber': 3},
+        extra: tour('SKP-0002'),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('guide-bubble')), findsNothing);
+      await _pumpHost(tester, 'TURN_AUDIO_PLAYBACK');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('guide-bubble')), findsNothing);
+    });
+
+    testWidgets(
+      'equipo: el paso resalta Skip y el botón sigue tocable a través del hueco',
+      (tester) async {
+        final sent = await _pumpTeam(
+          tester,
+          'TURN_AUDIO_PLAYBACK',
+          extra: tour('SKP-0003'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.textContaining('¡Es tu turno!'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('skip')));
+        await tester.pump();
+        expect(sent, ['team:use_skip {}']);
+      },
+    );
+
+    testWidgets('pasar el host: tapa la canción hasta «Ya tengo el celular»', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        'TURN_AUDIO_PLAYBACK',
+        extra: tour('SKP-0004', pass: true),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Pasa el celular del host'), findsOneWidget);
+      expect(find.textContaining('NO sea de Team t1'), findsOneWidget);
+      expect(find.byType(GameCassette), findsNothing);
+      expect(find.text('Reproducir canción'), findsNothing);
+      expect(find.textContaining('Modo «Pasar el host»'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('guide-ok')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('pass-ready')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(GameCassette), findsOneWidget);
+      expect(find.text('Reproducir canción'), findsOneWidget);
     });
   });
 }

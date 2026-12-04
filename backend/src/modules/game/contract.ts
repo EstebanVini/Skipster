@@ -29,6 +29,8 @@
  *  - Mazo: cada canción del deck lleva `ownerTeamIds` (solo servidor; nunca sale por sanitize ni pasa a Turn.track).
  *  - BONUS_DECISION tiene cuenta atrás (`timerEndsAt` = ahora + `bonusDecisionSeconds`); al vencer el servidor pasa
  *    solo (BONUS_EXPIRED ⇒ TURN_SUMMARY sin intento de bono).
+ *  - Recorrido guiado (`guidedTour`): en la primera ronda (turnNumber <= nº de equipos) TURN_GUESSING_TIMER empieza
+ *    con `timerEndsAt = null` (pausado) hasta `host:start_timer`; se puede calificar igual con el timer pausado.
  *  - Victoria (NEXT_TURN): `winCondition` BOTH | POINTS | CARDS con `targetPoints` y `targetTimelineLength`.
  */
 import { z } from "zod";
@@ -67,6 +69,10 @@ export const settingsObject = z.object({
   deckMode: z.enum(["MIXED", "OWN", "INVERTED"]).default("MIXED"),
   winCondition: z.enum(["BOTH", "POINTS", "CARDS"]).default("BOTH"),
   targetPoints: z.int().min(50).max(100000).default(1000),
+  /** Recorrido guiado en la primera ronda; pausa el timer de adivinanza hasta `host:start_timer`. */
+  guidedTour: z.boolean().default(true),
+  /** El celular del host pasa entre equipos (solo cambia la UI del host). */
+  passHost: z.boolean().default(false),
 });
 export const settingsSchema = settingsObject
   // Si no, los equipos "ganan" con sus cartas iniciales en el primer turno.
@@ -178,6 +184,7 @@ export const payloads = {
   "team:steal": z.object({ roomCode }),
   "host:grade_steal": z.object({ roomCode, approved: z.boolean() }),
   "host:next_turn": z.object({ roomCode }),
+  "host:start_timer": z.object({ roomCode }),
   "host:kick_team": z.object({ roomCode, teamId: z.uuid() }),
   "team:buzz": z.object({ roomCode }),
   // ponytail: parcial sin validar aquí (`.partial()` de Zod 4 rellena defaults y pisaría ajustes); valida el motor con settingsSchema.
