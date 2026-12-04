@@ -7,8 +7,5 @@ build/
 .dart_tool/
 coverage/
 
-.claude/docs/cambios4.md
-.claude/docs/cambios6.md
-.claude/docs/cambios5.md
 # Paquetes de Play Store (binarios; se generan con flutter build appbundle)
 *.aab
