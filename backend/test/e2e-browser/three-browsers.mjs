@@ -2,6 +2,7 @@
 // Requiere: npm i --no-save playwright-core; Chrome en /usr/bin/google-chrome.
 // Uso: node three-browsers.mjs [A|B|C|D|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa,
 //      D = sala inactiva 15 min (envejece updatedAt en Mongo; requiere MONGODB_URI y espera el barrido de 60 s).
+import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 const URL='http://localhost:3001';
 const PL=['https://open.spotify.com/playlist/2DGRjcP9vMJMxFyAlinMqZ?si=e40e3410170941ae','https://open.spotify.com/playlist/52usssg0jAup1UqEPdYc8J?si=34bfaee073984ae9'];
@@ -24,6 +25,16 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const bodyOf=async p=>p.locator('body').ariaSnapshot().catch(()=>'');
 const snap=async(p,n)=>{await p.screenshot({path:'shot-'+n+'.png'});};
 const vis=async(p,role,name)=>p.getByRole(role,{name}).first().isVisible().catch(()=>false);
+// GIF=1: graba la animación con el screencast de Chrome (page.screenshot tarda ~600 ms con WebGL) en gif-<name>-NNN.jpg
+// + gif-<name>.json con los timestamps; si no, solo espera.
+const burst=async(p,name,ms,action=async()=>{})=>{
+  if(process.env.GIF!=='1') return action().then(()=>sleep(ms));
+  const cdp=await p.context().newCDPSession(p); const ts=[]; let i=0;
+  cdp.on('Page.screencastFrame',async f=>{ cdp.send('Page.screencastFrameAck',{sessionId:f.sessionId}).catch(()=>{});
+    writeFileSync('gif-'+name+'-'+String(i++).padStart(3,'0')+'.jpg',Buffer.from(f.data,'base64')); ts.push(f.metadata.timestamp); });
+  await cdp.send('Page.startScreencast',{format:'jpeg',quality:85}); await action(); await sleep(ms+1200); // +1,2 s: confeti completo
+  await cdp.send('Page.stopScreencast'); await cdp.detach(); writeFileSync('gif-'+name+'.json',JSON.stringify(ts));
+};
 const results=[]; const check=(name,ok)=>{results.push((ok?'PASS ':'FAIL ')+name);};
 const log=[];
 const coinsOf=body=>{const m=body.match(/Fichas de skip: (\d+), usadas (\d+)/);return m?[+m[1],+m[2]]:null;}; // fichas propias [tiene, usadas]
@@ -187,6 +198,7 @@ if(run('D')){
 async function game(mode){
   const T=mode==='TRIVIA', P=T?'C':'B';
   const host=await open(URL+'/','host'+mode);
+  await burst(host,P+'0home',2500);
   const code=await createRoom(host);
   const SECS=T?10:(process.env.STORE==='1'?30:20); // Clásica: margen para el paso guiado + calificar antes de que venza
   await setupSettings(host,{trivia:T,cards:T?2:3,secs:SECS});
@@ -379,7 +391,7 @@ async function game(mode){
       if(!shots.has('arrows')){shots.add('arrows');
         const bA=await pt.getByRole('button',{name:/Antes/}).first().boundingBox(), bD=await pt.getByRole('button',{name:/Después/}).first().boundingBox(), bC=await card.boundingBox();
         check(P+' flechas: "Antes" a la izquierda y "Después" a la derecha de la tarjeta', bA&&bD&&bC&&bA.x+bA.width/2<bC.x+bC.width/2&&bD.x+bD.width/2>bC.x+bC.width/2);}
-      await pt.getByRole('button',{name:new RegExp(side)}).first().click(); await sleep(1800); continue;
+      await burst(pt,P+'1place'+turn,1800,()=>pt.getByRole('button',{name:new RegExp(side)}).first().click()); continue;
     }
     // ---- bono
     const act=teams[active];

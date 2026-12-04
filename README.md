@@ -1,13 +1,18 @@
 # Skipster
 
+**Español** · [English](README.en.md)
+
 **Skipster** es un juego multijugador de trivia musical en tiempo real. Se juega con las playlists públicas de Spotify de los propios jugadores: un **Host** (el DJ) pone las canciones y los **equipos** tienen que adivinar título y artista, y luego colocar cada canción en su **línea del tiempo** según su año de lanzamiento. Gana el equipo que primero llega al objetivo de puntos, de cartas o de ambos.
 
 La app está hecha en Flutter: se juega desde el navegador (Flutter Web) y también compila a Android e iOS. El backend es Node.js + TypeScript y se apoya en PostgreSQL, MongoDB y Redis.
+
+<p align="center"><img src="docs/readme/skipster.gif" width="300" alt="Partida de Skipster: inicio animado, colocación en la línea del tiempo con rayo neón y resultado con confeti"></p>
 
 ---
 
 ## Índice
 
+1. [Capturas](#capturas)
 1. [Cómo se juega](#cómo-se-juega)
 2. [Arquitectura](#arquitectura)
 3. [Backend](#backend)
@@ -18,6 +23,22 @@ La app está hecha en Flutter: se juega desde el navegador (Flutter Web) y tambi
 8. [Pruebas](#pruebas)
 9. [Despliegue en producción](#despliegue-en-producción)
 10. [Cómo está desarrollado](#cómo-está-desarrollado)
+
+---
+
+## Capturas
+
+| Lobby del Host | Recorrido guiado (Host) | Recorrido guiado (equipo) |
+| :--: | :--: | :--: |
+| <img src="play_store/captura_1_lobby_host.png" width="220"> | <img src="play_store/captura_2_recorrido_host.png" width="220"> | <img src="play_store/captura_3_recorrido_equipo.png" width="220"> |
+| **Calificar la respuesta** | **Línea del tiempo** | **Resumen del turno** |
+| <img src="play_store/captura_4_calificar.png" width="220"> | <img src="play_store/captura_5_linea_del_tiempo.png" width="220"> | <img src="play_store/captura_6_resumen.png" width="220"> |
+
+**Animaciones:** al elegir el hueco en la línea del tiempo, la flecha destella un **rayo neón** y la carta cae en su lugar. Un acierto suma los puntos con un contador animado y lanza confeti; un fallo sacude la pantalla. En el inicio el fondo se mueve, el tocadiscos gira con su ecualizador y el logo entra de golpe. Todas respetan la opción "reducir movimiento" del sistema.
+
+| Rayo al colocar | Acierto: puntos y confeti | Inicio |
+| :--: | :--: | :--: |
+| <img src="docs/readme/rayo_flecha.png" width="220"> | <img src="docs/readme/acierto.png" width="220"> | <img src="docs/readme/inicio.png" width="220"> |
 
 ---
 
@@ -94,9 +115,9 @@ LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
 ┌─────────┐   ┌────────────┐   ┌─────────────┐   ┌────────────────────┐
 │  Redis  │   │ PostgreSQL │   │   MongoDB   │   │ Cloudflare Worker  │
 │ cupos y │   │ catálogo:  │   │ partidas en │   │ lee playlists del  │
-│  rate   │   │ playlists, │   │  curso (TTL │   │ embed público de   │
-│  limit  │   │ canciones, │   │    24 h)    │   │ Spotify (con llave │
-│         │   │ jugadores  │   │             │   │ secreta)           │
+│  rate   │   │ playlists, │   │ curso; se   │   │ embed público de   │
+│  limit  │   │ canciones, │   │ borran tras │   │ Spotify (con llave │
+│         │   │ jugadores  │   │ 15 min idle │   │ secreta)           │
 └─────────┘   └────────────┘   └─────────────┘   └────────────────────┘
 ```
 
@@ -113,7 +134,7 @@ LOBBY ──(game:start)──► TURN_AUDIO_PLAYBACK ◄──(skip)
 | Almacén | Qué guarda | Por qué |
 | :-- | :-- | :-- |
 | **PostgreSQL 16** (Prisma) | `playlists`, `tracks`, `playlist_tracks`, `players`, `player_playlists` | Catálogo relacional que se reutiliza entre partidas; las migraciones están versionadas. |
-| **MongoDB 7** (driver oficial) | Colección `matches`: un documento por sala con equipos, líneas del tiempo, mazo y turno actual | El estado de la partida es un documento anidado que se lee y reemplaza entero en cada acción. Índice único en `roomCode` e índice TTL que borra salas sin actividad en 24 h. |
+| **MongoDB 7** (driver oficial) | Colección `matches`: un documento por sala con equipos, líneas del tiempo, mazo y turno actual | El estado de la partida es un documento anidado que se lee y reemplaza entero en cada acción. Índice único en `roomCode`. Un barrido cada 60 s cancela las salas sin actividad en 15 min (avisa a los conectados) y un índice TTL de 24 h queda de respaldo. |
 | **Redis 7** (ioredis) | Solo contadores `ratelimit:*` (tráfico y cupos de iTunes/Deezer) | Límites de tráfico; **no guarda datos de canciones ni playlists** (se leen siempre de PostgreSQL). Sin persistencia y con comandos peligrosos deshabilitados. |
 
 ---
@@ -327,7 +348,7 @@ cd frontend/skipster_app && flutter pub get && flutter run -d chrome --web-port 
 | `npm run test:integration` | Integración contra las bases reales: partida completa por sockets, jugadores y servido estático. |
 | `npm run typecheck` | Chequeo de tipos de TypeScript. |
 | `flutter analyze && flutter test` | Análisis estático y tests de modelos, cliente HTTP, socket (con transporte falso), lobbies, pantallas de juego y línea del tiempo. |
-| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|D\|all]` | E2E con **3 navegadores** (Host + 2 equipos) contra el build web: lobby y ajustes (A), partida Clásica completa (B), partida Trivia completa (C) y sala inactiva 15 min que se cancela sola (D, requiere `MONGODB_URI`). |
+| `node backend/test/e2e-browser/three-browsers.mjs [A\|B\|C\|D\|all]` | E2E con **3 navegadores** (Host + 2 equipos) contra el build web: lobby y ajustes (A), partida Clásica completa (B), partida Trivia completa (C) y sala inactiva 15 min que se cancela sola (D, requiere `MONGODB_URI`). Con `GIF=1` guarda ráfagas de capturas de las animaciones (de ahí sale el GIF de este README). |
 
 ---
 
