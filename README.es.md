@@ -1,6 +1,6 @@
 # Skipster
 
-**Español** · [English](README.en.md)
+[English](README.md) · **Español**
 
 **Skipster** es un juego multijugador de trivia musical en tiempo real. Se juega con las playlists públicas de Spotify de los propios jugadores: un **Host** (el DJ) pone las canciones y los **equipos** tienen que adivinar título y artista, y luego colocar cada canción en su **línea del tiempo** según su año de lanzamiento. Gana el equipo que primero llega al objetivo de puntos, de cartas o de ambos.
 
