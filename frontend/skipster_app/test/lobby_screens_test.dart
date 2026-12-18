@@ -373,6 +373,81 @@ void main() {
     expect(SessionStore(prefs).read(SessionRole.host, 'SKP-1234'), isNull);
   });
 
+  testWidgets(
+    'host: con la partida iniciada «Cancelar partida» pide confirmación y emite',
+    (tester) async {
+      final t = await _pump(
+        tester,
+        const HostLobbyScreen(roomCode: 'SKP-1234'),
+        hostSession,
+      );
+      t.serverConnect();
+      await tester.pump();
+      t.serverEmit(
+        'room:state_host',
+        base('host', status: 'TURN_AUDIO_PLAYBACK', currentTurn: turn()),
+      );
+      await tester.pump();
+      final cancel = find.text('Cancelar partida');
+      await tester.ensureVisible(cancel);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(cancel);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('¿Cancelar la partida?'), findsOneWidget);
+      await tester.tap(find.text('Volver'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(t.emitted.where((e) => e.event == 'host:cancel_room'), isEmpty);
+      await tester.tap(cancel);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancelar partida'),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(t.emitted.last.event, 'host:cancel_room');
+      expect(find.text('HOME'), findsOneWidget);
+    },
+  );
+
+  testWidgets('equipo: el nombre del equipo es editable en el lobby', (
+    tester,
+  ) async {
+    const session = Session(
+      role: SessionRole.team,
+      roomCode: 'SKP-1234',
+      token: '11111111-1111-4111-8111-111111111111',
+      teamId: 't2',
+    );
+    final t = await _pump(
+      tester,
+      const TeamLobbyScreen(roomCode: 'SKP-1234'),
+      session,
+    );
+    t.serverConnect();
+    await tester.pump();
+    t.serverEmit('room:state_team', base('team')..['myTeamId'] = 't2');
+    await tester.pump();
+    final field = find.descendant(
+      of: find.byKey(const Key('team-name')),
+      matching: find.byType(TextField),
+    );
+    expect(
+      find.descendant(of: field, matching: find.text('Team t2')),
+      findsOneWidget,
+    );
+    await tester.enterText(field, 'Los Rockeros');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(t.emitted.last.event, 'lobby:rename_team');
+    expect(t.emitted.last.data, {
+      'roomCode': 'SKP-1234',
+      'teamName': 'Los Rockeros',
+    });
+  });
+
   testWidgets('equipo: ROOM_CANCELLED vuelve a Home con aviso', (tester) async {
     const session = Session(
       role: SessionRole.team,

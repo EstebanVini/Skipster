@@ -17,6 +17,7 @@ export type Action =
   /** Parcial sin validar: el motor lo fusiona y valida con settingsSchema. */
   | { type: "UPDATE_SETTINGS"; settings: Record<string, unknown> }
   | { type: "UPDATE_TEAM"; teamId: string; players: Player[] }
+  | { type: "RENAME_TEAM"; teamId: string; name: string }
   | { type: "TOGGLE_READY"; teamId: string; isReady: boolean }
   /** `deck` ya barajado por el llamador. */
   | { type: "START"; deck: DeckTrack[] }
@@ -61,6 +62,22 @@ export function isSlotCorrect(timeline: Card[], slotIndex: number, year: number)
   let end = slotIndex;
   while (end < timeline.length && timeline[end]!.releaseYear === y) end++;
   return basicSlot(timeline, start, year) || basicSlot(timeline, end, year);
+}
+
+/**
+ * Reordena un mazo ya barajado para que no salgan 3 canciones seguidas con un grupo en común (playlist o persona).
+ * Si ya no queda otra opción (p. ej. todo lo que resta es de una sola playlist), se repite. Devuelve el orden de juego.
+ */
+export function spreadDeck<T>(deck: T[], groupsOf: (t: T) => string[]): T[] {
+  const pool = deck.map((t) => ({ t, groups: [...new Set(groupsOf(t))] }));
+  const out: typeof pool = [];
+  while (pool.length > 0) {
+    const [a, b] = [out.at(-1), out.at(-2)];
+    const blocked = new Set(a && b ? a.groups.filter((g) => b.groups.includes(g)) : []);
+    const i = pool.findIndex((x) => !x.groups.some((g) => blocked.has(g)));
+    out.push(pool.splice(Math.max(i, 0), 1)[0]!);
+  }
+  return out.map((x) => x.t);
 }
 
 /** Nombre automático `Equipo N` (N = equipos + 1, sube mientras esté tomado). */
@@ -165,16 +182,52 @@ function winners(m: Match): string[] {
 }
 
 function advance(m: Match, turn: Turn) {
-  const won = winners(m);
-  if (won.length > 0) {
-    m.status = "GAME_OVER";
-    m.winnerTeamIds = won;
-    return;
-  }
   startTurn(m, (turn.activeTeamIndex + 1) % m.teams.length, turn.turnNumber + 1);
 }
 
+const hasTrack = (t: Turn | null): t is Turn & { track: TurnTrack } => !!t?.track;
+
+/** Colocación del equipo activo: puntos y bono si acierta; si no, robo. */
+function place(m: Match, turn: Turn & { track: TurnTrack }, team: Team, slotIndex: number, now: Date) {
+  const s = m.settings;
+  const correct = isSlotCorrect(team.timeline, slotIndex, turn.track.releaseYear);
+  turn.selectedSlotIndex = slotIndex;
+  turn.timelineCorrect = correct;
+  if (!correct) {
+    triviaPenalty(m, team);
+    return openSteal(m, turn, now);
+  }
+  insertSorted(team.timeline, toCard(turn.track));
+  team.score += turn.hostGrade === "YES" ? s.pointsExact : s.pointsPartial;
+  const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
+  m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
+  if (bonus) turn.timerEndsAt = new Date(now.getTime() + s.bonusDecisionSeconds * 1000);
+}
+
+/** El ladrón coloca la carta en su propia línea. */
+function stealPlace(m: Match, turn: Turn & { track: TurnTrack }, thief: Team, slotIndex: number) {
+  const ok = isSlotCorrect(thief.timeline, slotIndex, turn.track.releaseYear);
+  turn.stealSlotIndex = slotIndex;
+  turn.stealTimelineCorrect = ok;
+  if (ok) insertSorted(thief.timeline, toCard(turn.track));
+  thief.score += ok ? m.settings.pointsStealWin : m.settings.pointsStealFail;
+  m.status = "TURN_SUMMARY";
+}
+
+/** La partida termina en cuanto un equipo cumple el objetivo, aunque sea a mitad de turno. */
 export function apply(match: Match, action: Action, now: Date): Result {
+  const r = step(match, action, now);
+  if (!r.ok || r.match.status === "LOBBY" || r.match.status === "GAME_OVER") return r;
+  const won = winners(r.match);
+  if (won.length > 0) {
+    r.match.status = "GAME_OVER";
+    r.match.winnerTeamIds = won;
+    if (r.match.currentTurn) r.match.currentTurn.timerEndsAt = null;
+  }
+  return r;
+}
+
+function step(match: Match, action: Action, now: Date): Result {
   const m = structuredClone(match);
   m.updatedAt = now;
   const turn = m.currentTurn;
@@ -227,7 +280,12 @@ export function apply(match: Match, action: Action, now: Date): Result {
     case "UPDATE_SETTINGS":
       if (!expect("LOBBY")) return wrongState();
       {
-        const merged = settingsSchema.safeParse({ ...m.settings, ...action.settings });
+        const next = { ...m.settings, ...action.settings };
+        // Al cambiar de modo, el objetivo de puntos toma el de ese modo (Trivia 500, Clásico 1000) salvo que venga en el parcial.
+        if (next.gameMode !== m.settings.gameMode && !("targetPoints" in action.settings)) {
+          next.targetPoints = next.gameMode === "TRIVIA" ? 500 : 1000;
+        }
+        const merged = settingsSchema.safeParse(next);
         if (!merged.success) return fail("INVALID_INPUT", "Ajustes inválidos");
         m.settings = merged.data;
       }
@@ -238,6 +296,17 @@ export function apply(match: Match, action: Action, now: Date): Result {
       const t = team(action.teamId);
       if (!t) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
       t.players = action.players;
+      return { ok: true, match: m };
+    }
+
+    case "RENAME_TEAM": {
+      if (!expect("LOBBY")) return wrongState();
+      const t = team(action.teamId);
+      if (!t) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
+      if (m.teams.some((x) => x !== t && x.name.toLowerCase() === action.name.toLowerCase())) {
+        return fail("NAME_TAKEN", "Ya existe un equipo con ese nombre");
+      }
+      t.name = action.name;
       return { ok: true, match: m };
     }
 
@@ -335,6 +404,8 @@ export function apply(match: Match, action: Action, now: Date): Result {
       } else {
         if (turn.hostGrade === "YES" && activeTeam) activeTeam.skips++;
         m.status = "TEAM_PLACEMENT";
+        // Línea vacía: solo hay un hueco, la carta se coloca sola.
+        if (activeTeam?.timeline.length === 0 && hasTrack(turn)) place(m, turn, activeTeam, 0, now);
       }
       return { ok: true, match: m };
 
@@ -356,36 +427,17 @@ export function apply(match: Match, action: Action, now: Date): Result {
 
     case "SELECT_SLOT": {
       if (expect("STEAL_PLACEMENT")) {
-        // El ladrón coloca la carta en su propia línea.
         const thief = team(turn?.stealerTeamId ?? "");
-        if (!turn?.track || !thief) return wrongState();
+        if (!hasTrack(turn) || !thief) return wrongState();
         if (thief.teamId !== action.teamId) return notYourTurn();
         if (action.slotIndex > thief.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
-        const ok = isSlotCorrect(thief.timeline, action.slotIndex, turn.track.releaseYear);
-        turn.stealSlotIndex = action.slotIndex;
-        turn.stealTimelineCorrect = ok;
-        if (ok) insertSorted(thief.timeline, toCard(turn.track));
-        thief.score += ok ? m.settings.pointsStealWin : m.settings.pointsStealFail;
-        m.status = "TURN_SUMMARY";
+        stealPlace(m, turn, thief, action.slotIndex);
         return { ok: true, match: m };
       }
-      if (!expect("TEAM_PLACEMENT") || !turn?.track || !turn.hostGrade || !activeTeam) return wrongState();
+      if (!expect("TEAM_PLACEMENT") || !hasTrack(turn) || !turn.hostGrade || !activeTeam) return wrongState();
       if (activeTeam.teamId !== action.teamId) return notYourTurn();
       if (action.slotIndex > activeTeam.timeline.length) return fail("INVALID_SLOT", "Posición inválida");
-      const s = m.settings;
-      const correct = isSlotCorrect(activeTeam.timeline, action.slotIndex, turn.track.releaseYear);
-      turn.selectedSlotIndex = action.slotIndex;
-      turn.timelineCorrect = correct;
-      if (!correct) {
-        triviaPenalty(m, activeTeam);
-        openSteal(m, turn, now);
-        return { ok: true, match: m };
-      }
-      insertSorted(activeTeam.timeline, toCard(turn.track));
-      activeTeam.score += (turn.hostGrade === "YES" ? s.pointsExact : s.pointsPartial);
-      const bonus = turn.hostGrade === "YES" || (turn.hostGrade === "PARTIAL" && s.bonusOnPartial);
-      m.status = bonus ? "BONUS_DECISION" : "TURN_SUMMARY";
-      if (bonus) turn.timerEndsAt = new Date(now.getTime() + s.bonusDecisionSeconds * 1000);
+      place(m, turn, activeTeam, action.slotIndex, now);
       return { ok: true, match: m };
     }
 
@@ -440,6 +492,7 @@ export function apply(match: Match, action: Action, now: Date): Result {
         // Título correcto: gana ficha de skip y coloca la carta (puntos al colocar).
         thief.skips++;
         m.status = "STEAL_PLACEMENT";
+        if (thief.timeline.length === 0 && hasTrack(turn)) stealPlace(m, turn, thief, 0);
       } else {
         thief.score += m.settings.pointsStealFail;
         m.status = "TURN_SUMMARY";

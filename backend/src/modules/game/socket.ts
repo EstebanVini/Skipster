@@ -10,7 +10,7 @@ import { AppError as GameError } from "../../middlewares/errors.js";
 import { hitLimit } from "../../middlewares/rateLimit.js";
 import { getPlayableTracks } from "../music/playlistService.js";
 import { payloads, type ClientEvent, type DeckTrack, type Match } from "./contract.js";
-import { apply, nextTeamName, type Action } from "./engine.js";
+import { apply, nextTeamName, spreadDeck, type Action } from "./engine.js";
 import { deleteMatch, findMatch, matches, saveMatch } from "./match.model.js";
 import { toHostView, toTeamView } from "./sanitize.js";
 
@@ -43,6 +43,9 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
 }
 
 const timers = new Map<string, NodeJS.Timeout>();
+
+/** Tope del mazo: una partida nunca usa tantas canciones y acota el coste de spreadDeck (O(n²)). */
+const MAX_DECK = 1000;
 
 /** Una sala (lobby o partida) sin ninguna acción durante este tiempo se cancela sola. */
 const IDLE_ROOM_MS = 15 * 60_000;
@@ -159,17 +162,31 @@ export function createGameServer(io: Server) {
 
   async function buildDeck(m: Match): Promise<DeckTrack[]> {
     const ownerOf = new Map<string, string>();
-    for (const t of m.teams) for (const p of t.players) for (const id of p.playlistIds) if (!ownerOf.has(id)) ownerOf.set(id, p.name);
+    // Personas que aportaron cada playlist (para no repetir persona 3 veces seguidas).
+    const peopleOf = new Map<string, string[]>();
+    // Equipos dueños de cada playlist (para deckMode OWN / INVERTED). Solo servidor.
+    const teamsOf = new Map<string, string[]>();
+    for (const t of m.teams) {
+      for (const p of t.players) {
+        for (const id of p.playlistIds) {
+          if (!ownerOf.has(id)) ownerOf.set(id, p.name);
+          peopleOf.set(id, [...(peopleOf.get(id) ?? []), `${t.teamId}:${p.name}`]);
+          teamsOf.set(id, [...new Set([...(teamsOf.get(id) ?? []), t.teamId])]);
+        }
+      }
+    }
     const tracks = await getPlayableTracks([...ownerOf.keys()]);
     // Fisher–Yates con azar criptográfico: el orden del mazo no debe ser predecible.
     for (let i = tracks.length - 1; i > 0; i--) {
       const j = randomInt(i + 1);
       [tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!];
     }
-    // Equipos dueños de cada playlist (para deckMode OWN / INVERTED). Solo servidor.
-    const teamsOf = new Map<string, string[]>();
-    for (const t of m.teams) for (const p of t.players) for (const id of p.playlistIds) teamsOf.set(id, [...new Set([...(teamsOf.get(id) ?? []), t.teamId])]);
-    return tracks.map(({ playlistIds, ...card }) => ({
+    const spread = spreadDeck(tracks.slice(0, MAX_DECK), (t) => [
+      ...t.playlistIds.map((id) => `pl:${id}`),
+      ...t.playlistIds.flatMap((id) => (peopleOf.get(id) ?? []).map((who) => `who:${who}`)),
+    ]);
+    // `draw` saca del final: se invierte para que el orden de juego sea el de spreadDeck.
+    return spread.reverse().map(({ playlistIds, ...card }) => ({
       ...card,
       sourcePlaylistOwner: ownerOf.get(playlistIds[0] ?? "") ?? null,
       ownerTeamIds: [...new Set(playlistIds.flatMap((id) => teamsOf.get(id) ?? []))],
@@ -257,11 +274,11 @@ export function createGameServer(io: Server) {
       await enqueue(roomCode, async () => {
         const m = await findMatch(roomCode);
         if (!m) throw new GameError("ROOM_NOT_FOUND", "La sala no existe");
-        if (m.status !== "LOBBY") throw new GameError("INVALID_STATE", "Esa acción no está disponible en este momento");
         await deleteMatch(roomCode);
       });
       ack?.({ ok: true });
-      closeRoom(roomCode, io.to(roomCode).except(hostRoom(roomCode)), "El host canceló la sala");
+      // Avisa a todos menos a quien canceló (también a otras pestañas del host).
+      closeRoom(roomCode, io.to(roomCode).except(socket.id), "El host canceló la sala");
       return;
     }
 
@@ -276,8 +293,14 @@ export function createGameServer(io: Server) {
           playlistIds: [...new Set(pl.playlistIds)],
         })),
       }),
+      "lobby:rename_team": () => ({ type: "RENAME_TEAM", teamId, name: p.teamName as string }),
       "lobby:toggle_ready": () => ({ type: "TOGGLE_READY", teamId, isReady: p.isReady as boolean }),
-      "game:start": async (m) => ({ type: "START", deck: await buildDeck(m) }),
+      // Precondiciones antes de leer playlists: armar el mazo cuesta y el motor las volvería a rechazar.
+      "game:start": async (m) => {
+        const precheck = apply(m, { type: "START", deck: [] }, new Date());
+        if (!precheck.ok && precheck.code !== "NOT_ENOUGH_TRACKS") throw new GameError(precheck.code, precheck.message);
+        return { type: "START", deck: await buildDeck(m) };
+      },
       "host:embed_closed": () => ({ type: "EMBED_CLOSED" }),
       "team:buzz": () => ({ type: "BUZZ", teamId }),
       "team:use_skip": () => ({ type: "USE_SKIP", teamId }),

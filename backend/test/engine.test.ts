@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STEAL_WINDOW_MS, apply, isSlotCorrect, nextTeamName } from "../src/modules/game/engine.js";
+import { STEAL_WINDOW_MS, apply, isSlotCorrect, nextTeamName, spreadDeck } from "../src/modules/game/engine.js";
 import type { Match } from "../src/modules/game/contract.js";
 import { lobby, must, owned, started, track } from "./helpers.js";
 
@@ -194,20 +194,38 @@ test("select_slot solo en TEAM_PLACEMENT y solo el equipo activo", () => {
   assert.equal(bad.ok || bad.code, "INVALID_SLOT");
 });
 
-test("línea vacía (initialCards 0) acepta el slot 0 y la línea persiste entre turnos", () => {
+test("línea vacía (initialCards 0): al calificar la carta se coloca sola en el hueco 0 y persiste entre turnos", () => {
   let m = started([track("next", 1980)], track("song", 1995), { initialCards: 0 });
   assert.deepEqual(m.teams.map((t) => t.timeline.length), [0, 0]);
   m = must(m, { type: "EMBED_CLOSED" });
   m = must(m, { type: "GRADE_TURN", grade: "YES" });
-  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  assert.equal(m.status, "BONUS_DECISION"); // sin pasar por TEAM_PLACEMENT
+  assert.equal(m.currentTurn?.selectedSlotIndex, 0);
   assert.equal(m.currentTurn?.timelineCorrect, true);
   assert.equal(m.teams[0]!.score, 100);
   m = must(m, { type: "BONUS_DECISION", teamId: "A", attempt: false });
   m = must(m, { type: "NEXT_TURN" }); // turno de B
   m = must(m, { type: "EMBED_CLOSED" });
   m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
-  m = must(m, { type: "SELECT_SLOT", teamId: "B", slotIndex: 0 });
+  assert.equal(m.status, "TURN_SUMMARY");
   assert.deepEqual(m.teams.map((t) => t.timeline.map((c) => c.releaseYear)), [[1995], [1980]]);
+});
+
+test("línea vacía: con cartas la colocación sigue siendo manual; un robo aprobado con línea vacía se coloca solo", () => {
+  let m = started([track("next", 1980)], track("song", 1995), { initialCards: 0 });
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m.teams[1]!.skips = 1;
+  m = must(m, { type: "STEAL", teamId: "B" });
+  m = must(m, { type: "GRADE_STEAL", approved: true });
+  assert.equal(m.status, "TURN_SUMMARY");
+  assert.equal(m.currentTurn?.stealTimelineCorrect, true);
+  assert.deepEqual(m.teams[1]!.timeline.map((c) => c.releaseYear), [1995]);
+  assert.equal(m.teams[1]!.score, 50);
+  let n = started([], track("song", 1995)); // initialCards 1: hay que elegir hueco
+  n = must(n, { type: "EMBED_CLOSED" });
+  n = must(n, { type: "GRADE_TURN", grade: "YES" });
+  assert.equal(n.status, "TEAM_PLACEMENT");
 });
 
 test("UPDATE_SETTINGS fusiona un parcial, valida el resultado y solo vale en LOBBY", () => {
@@ -241,8 +259,7 @@ test("victoria al alcanzar targetTimelineLength; mazo agotado termina por puntaj
   m = must(m, { type: "EMBED_CLOSED" });
   m = must(m, { type: "GRADE_TURN", grade: "PARTIAL" });
   m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
-  m = must(m, { type: "NEXT_TURN" });
-  assert.equal(m.status, "GAME_OVER");
+  assert.equal(m.status, "GAME_OVER"); // en cuanto coloca, sin esperar al siguiente turno
   assert.deepEqual(m.winnerTeamIds, ["A"]);
 
   let n = started([], track("song", 1995));
@@ -559,11 +576,9 @@ test("winCondition: BOTH exige cartas y puntos; POINTS/CARDS uno; varios → má
     m.teams[0]!.score = a[1];
     m.teams[1]!.timeline = Array.from({ length: b[0] }, (_, i) => card(1900 + i));
     m.teams[1]!.score = b[1];
-    m = must(m, { type: "EMBED_CLOSED" });
-    m = must(m, { type: "GRADE_TURN", grade: "NO" });
-    return must(m, { type: "NEXT_TURN" });
+    return must(m, { type: "EMBED_CLOSED" }); // cualquier acción revisa la victoria
   };
-  assert.equal(base({ winCondition: "BOTH" }, [2, 50], [1, 500]).status, "TURN_AUDIO_PLAYBACK");
+  assert.equal(base({ winCondition: "BOTH" }, [2, 50], [1, 500]).status, "TURN_GUESSING_TIMER");
   assert.deepEqual(base({ winCondition: "BOTH" }, [2, 100], [1, 500]).winnerTeamIds, ["A"]);
   assert.deepEqual(base({ winCondition: "POINTS" }, [9, 99], [0, 100]).winnerTeamIds, ["B"]);
   assert.deepEqual(base({ winCondition: "CARDS" }, [2, 10], [3, 200]).winnerTeamIds, ["B"]);
@@ -687,4 +702,78 @@ test("recorrido guiado: 1.ª ronda con timer pausado hasta START_TIMER; desde la
 test("START_TIMER fuera de TURN_GUESSING_TIMER es INVALID_STATE", () => {
   const m = started([], track("a", 1995));
   assert.equal((apply(m, { type: "START_TIMER" }, new Date()) as { code: string }).code, "INVALID_STATE");
+});
+
+test("victoria por puntos a mitad de turno: termina al colocar, sin abrir el bono", () => {
+  let m = started([track("x", 1960)], track("song", 1995), { winCondition: "POINTS", targetPoints: 100 });
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "GRADE_TURN", grade: "YES" });
+  m = must(m, { type: "SELECT_SLOT", teamId: "A", slotIndex: 0 });
+  assert.equal(m.status, "GAME_OVER");
+  assert.deepEqual(m.winnerTeamIds, ["A"]);
+  assert.equal(m.currentTurn?.timerEndsAt, null); // sin timer del bono pendiente
+  assert.equal(apply(m, { type: "BONUS_DECISION", teamId: "A", attempt: true }, new Date()).ok, false);
+});
+
+test("victoria por robo: el ladrón que llega al objetivo gana en ese momento", () => {
+  let m = started([track("x", 1960)], track("song", 1995), { winCondition: "POINTS", targetPoints: 50 });
+  m = must(m, { type: "EMBED_CLOSED" });
+  m = must(m, { type: "GRADE_TURN", grade: "NO" });
+  m.teams[1]!.skips = 1;
+  m = must(m, { type: "STEAL", teamId: "B" });
+  m = must(m, { type: "GRADE_STEAL", approved: true });
+  m = must(m, { type: "SELECT_SLOT", teamId: "B", slotIndex: 1 /* B tiene 1990 */ });
+  assert.equal(m.status, "GAME_OVER");
+  assert.deepEqual(m.winnerTeamIds, ["B"]);
+});
+
+test("UPDATE_SETTINGS: Trivia pone el objetivo en 500 y Clásico en 1000, salvo que el parcial lo traiga", () => {
+  let m = must(lobby(), { type: "UPDATE_SETTINGS", settings: { gameMode: "TRIVIA" } });
+  assert.equal(m.settings.targetPoints, 500);
+  m = must(m, { type: "UPDATE_SETTINGS", settings: { targetPoints: 700 } });
+  assert.equal(m.settings.targetPoints, 700); // sin cambio de modo se respeta
+  m = must(m, { type: "UPDATE_SETTINGS", settings: { gameMode: "CLASSIC" } });
+  assert.equal(m.settings.targetPoints, 1000);
+  m = must(m, { type: "UPDATE_SETTINGS", settings: { gameMode: "TRIVIA", targetPoints: 300 } });
+  assert.equal(m.settings.targetPoints, 300);
+});
+
+test("RENAME_TEAM: solo en LOBBY y sin chocar con otro equipo (mayúsculas no importan)", () => {
+  let m = lobby();
+  for (const id of ["A", "B"]) m = must(m, { type: "JOIN_TEAM", teamId: id, name: `Team ${id}`, reconnectToken: `tok-${id}`, socketId: null });
+  m = must(m, { type: "RENAME_TEAM", teamId: "A", name: "Los Rockeros" });
+  assert.equal(m.teams[0]!.name, "Los Rockeros");
+  m = must(m, { type: "RENAME_TEAM", teamId: "A", name: "los rockeros" }); // el propio nombre no choca
+  assert.equal((apply(m, { type: "RENAME_TEAM", teamId: "B", name: "LOS ROCKEROS" }, new Date()) as { code: string }).code, "NAME_TAKEN");
+  assert.equal((apply(m, { type: "RENAME_TEAM", teamId: "Z", name: "X" }, new Date()) as { code: string }).code, "TEAM_NOT_FOUND");
+  const r = apply(started([], track("song", 1995)), { type: "RENAME_TEAM", teamId: "A", name: "X" }, new Date());
+  assert.equal(r.ok || r.code, "INVALID_STATE");
+});
+
+test("spreadDeck: nunca 3 seguidas con una playlist o persona en común, salvo que no quede otra", () => {
+  const deck = [
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, g: ["pl:a", "who:ana"] })),
+    ...Array.from({ length: 2 }, (_, i) => ({ id: `b${i}`, g: ["pl:b", "who:ana"] })), // misma persona, otra playlist
+    ...Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, g: ["pl:c", "who:beto"] })),
+  ];
+  const out = spreadDeck(deck, (t) => t.g);
+  assert.equal(out.length, deck.length);
+  assert.deepEqual(new Set(out.map((t) => t.id)).size, deck.length);
+  const who = out.map((t) => t.g[1]);
+  // 10 de ana y 4 de beto: ana,ana,beto ×4 + ana,ana cabe sin 3 seguidas.
+  for (let i = 2; i < who.length; i++) assert.ok(!(who[i] === who[i - 1] && who[i] === who[i - 2]), `3 seguidas en ${i}: ${who.join()}`);
+  const two = spreadDeck([{ g: ["pl:a"] }, { g: ["pl:a"] }, { g: ["pl:a"] }, { g: ["pl:b"] }, { g: ["pl:b"] }, { g: ["pl:b"] }], (t) => t.g);
+  const pl = two.map((t) => t.g[0]);
+  for (let i = 2; i < pl.length; i++) assert.ok(!(pl[i] === pl[i - 1] && pl[i] === pl[i - 2]), pl.join());
+  // Una sola playlist: no hay otra opción y salen todas.
+  assert.equal(spreadDeck([{ g: ["pl:a"] }, { g: ["pl:a"] }, { g: ["pl:a"] }], (t) => t.g).length, 3);
+});
+
+test("nombres: se quitan caracteres invisibles/de control y espacios repetidos antes de validar", async () => {
+  const { payloads } = await import("../src/modules/game/contract.js");
+  const parse = (teamName: string) => payloads["lobby:rename_team"].safeParse({ roomCode: "SKP-1234", teamName });
+  const ok = parse("  Equipo\u200B   1\u202E ");
+  assert.equal(ok.success && ok.data.teamName, "Equipo 1");
+  assert.equal(parse("\u200B\u2060 ").success, false);
+  assert.equal(parse("x".repeat(41)).success, false);
 });

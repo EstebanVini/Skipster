@@ -105,7 +105,8 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
   const res = await fetch(`${base}/api/rooms`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ settings: { targetTimelineLength: 2, initialCards: 1, winCondition: "CARDS" } }),
+    // 100 (Sí) + 50 (bono) = objetivo: la partida termina al calificar el bono, sin esperar al siguiente turno.
+    body: JSON.stringify({ settings: { targetPoints: 150, initialCards: 1, winCondition: "POINTS" } }),
   });
   const { roomCode, hostToken } = (await res.json()) as { roomCode: string; hostToken: string };
 
@@ -176,13 +177,11 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
   await ack(again, "team:bonus_decision", { roomCode, attemptBonus: true });
   await ack(host, "host:grade_bonus", { roomCode, approved: true });
 
-  const summary = await againState.until((v) => v.status === "TURN_SUMMARY");
-  assert.ok(summary.currentTurn!.track, "la canción se revela en TURN_SUMMARY");
-  assert.equal(summary.teams.find((t) => t.teamId === active.teamId)!.score, 150);
-
-  await ack(host, "host:next_turn", { roomCode });
   const over = await idle.state.until((v) => v.status === "GAME_OVER");
+  assert.ok(over.currentTurn!.track, "la canción se revela al terminar");
+  assert.equal(over.teams.find((t) => t.teamId === active.teamId)!.score, 150);
   assert.deepEqual(over.winnerTeamIds, [active.teamId]);
+  assert.equal((await ack(host, "host:next_turn", { roomCode })).code, "INVALID_STATE");
   assert.deepEqual([...red.leaks, ...blue.leaks], []);
 });
 
@@ -314,14 +313,28 @@ test("sala sin actividad 15 min: el barrido la borra y avisa a host y equipos", 
   await matches().deleteOne({ roomCode: fresh.roomCode });
 });
 
-test("host:cancel_room falla fuera de LOBBY", async () => {
+// Una sola sala para ambos casos: POST /api/rooms tiene tope de 10/min por IP.
+test("lobby:rename_team (solo el propio equipo, sin choques) y host:cancel_room con la partida iniciada", async () => {
   const { roomCode, hostToken } = await newRoom();
   const host = await client();
+  const hostState = track<HostView>(host, "room:state_host");
   await ack(host, "room:join_host", { roomCode, hostToken });
+  const [a, b] = [await client(), await client()];
+  await ack(a, "room:join_team", { roomCode, teamName: "ITEST Uno" });
+  const { teamId: bId } = await ack(b, "room:join_team", { roomCode, teamName: "ITEST Dos" });
+  assert.equal((await ack(a, "lobby:rename_team", { roomCode, teamName: "ITEST Rockeros" })).ok, true);
+  assert.equal((await ack(b, "lobby:rename_team", { roomCode, teamName: "itest rockeros" })).code, "NAME_TAKEN");
+  assert.equal((await ack(a, "lobby:rename_team", { roomCode, teamId: bId, teamName: "ITEST Hack" })).code, "FORBIDDEN");
+  assert.equal((await ack(a, "lobby:rename_team", { roomCode, teamName: " " })).code, "INVALID_INPUT");
+  const h = await hostState.until((v) => v.teams.some((t) => t.name === "ITEST Rockeros"));
+  assert.deepEqual(h.teams.map((t) => t.name), ["ITEST Rockeros", "ITEST Dos"]);
+
   await matches().updateOne({ roomCode }, { $set: { status: "TURN_SUMMARY" } });
-  assert.equal((await ack(host, "host:cancel_room", { roomCode })).code, "INVALID_STATE");
-  assert.ok(await findMatch(roomCode));
-  await matches().deleteOne({ roomCode });
+  const notice = new Promise<{ code: string }>((r) => b.once("room:error", r));
+  assert.equal((await ack(a, "host:cancel_room", { roomCode })).code, "FORBIDDEN");
+  assert.equal((await ack(host, "host:cancel_room", { roomCode })).ok, true);
+  assert.equal((await notice).code, "ROOM_CANCELLED");
+  assert.equal(await findMatch(roomCode), null);
 });
 
 test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
@@ -362,9 +375,9 @@ test("Socket.IO: robo tras NO del host, sin fugas de la canción", async () => {
   assert.equal(h.currentTurn!.stealerTeamId, thief.teamId);
   assert.equal((await ack(thief.s, "host:grade_steal", { roomCode, approved: true })).code, "FORBIDDEN");
   assert.equal((await ack(host, "host:grade_steal", { roomCode, approved: true })).ok, true);
-  await thief.state.until((v) => v.status === "STEAL_PLACEMENT");
-  assert.equal((await ack(thief.s, "team:select_slot", { roomCode, slotIndex: 0 })).ok, true);
+  // Línea vacía del ladrón: la carta se coloca sola, sin STEAL_PLACEMENT.
   const summary = await thief.state.until((v) => v.status === "TURN_SUMMARY");
+  assert.equal(summary.currentTurn!.stealTimelineCorrect, true);
   assert.equal(summary.teams.find((t) => t.teamId === thief.teamId)!.score, 50);
   assert.ok(summary.currentTurn!.track);
   assert.deepEqual([...teams[0]!.leaks, ...teams[1]!.leaks], []);
@@ -384,7 +397,7 @@ test("join_team sin nombre asigna Equipo N y GET devuelve nextTeamName", async (
   await matches().deleteOne({ roomCode });
 });
 
-test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expiración automática", async () => {
+test("Socket.IO: Trivia con buzz, ventana de robo, robo colocado solo y expiración automática", async () => {
   const { roomCode, hostToken } = await newRoom();
   const host = await client();
   const hostState = track<HostView>(host, "room:state_host");
@@ -432,14 +445,10 @@ test("Socket.IO: Trivia con buzz, ventana de robo, colocación del robo y expira
   assert.equal(h.currentTurn!.timerEndsAt, null);
   const year = h.currentTurn!.track!.releaseYear;
   await ack(host, "host:grade_steal", { roomCode, approved: true });
-  const placing = await b.state.until((v) => v.status === "STEAL_PLACEMENT");
-  assert.equal(placing.currentTurn!.track, null);
-  assert.equal(placing.teams.find((t) => t.teamId === b.teamId)!.skips, 1);
-  assert.equal((await ack(a.s, "team:select_slot", { roomCode, slotIndex: 0 })).code, "NOT_YOUR_TURN");
-  // Línea vacía: el hueco 0 siempre es correcto.
-  assert.equal((await ack(b.s, "team:select_slot", { roomCode, slotIndex: 0 })).ok, true);
+  // Línea vacía: la carta robada se coloca sola en el hueco 0.
   const summary = await b.state.until((v) => v.status === "TURN_SUMMARY");
   const bt = summary.teams.find((t) => t.teamId === b.teamId)!;
+  assert.equal(bt.skips, 1);
   assert.deepEqual(bt.timeline.map((c) => c.releaseYear), [year]);
   assert.equal(bt.score, 50);
   assert.equal(summary.currentTurn!.stealTimelineCorrect, true);

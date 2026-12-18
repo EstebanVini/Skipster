@@ -160,12 +160,19 @@ test("cupo (Redis) caído → se saltan los proveedores como transient, sin lanz
   assert.equal(empty.calls.length, 0);
 });
 
-test("songKey: misma canción en versiones distintas comparte clave; canciones distintas no", async () => {
-  const { songKey } = await import("../src/modules/music/playlistService.js");
-  const k = songKey("Mr. Brightside", "The Killers");
-  assert.equal(songKey("Mr. Brightside - Remastered 2019", "The Killers"), k);
-  assert.equal(songKey("Mr Brightside (Live)", "The Killers, Someone"), k);
-  assert.equal(songKey("Canción", "Ánimo feat. X"), songKey("cancion", "animo"));
-  assert.notEqual(songKey("Smile Like You Mean It", "The Killers"), k);
-  assert.notEqual(songKey("Mr. Brightside", "Otro Artista"), k);
+test("songParts: misma canción en versiones distintas comparte título y artista; canciones distintas no", async () => {
+  const { songParts } = await import("../src/modules/music/playlistService.js");
+  const same = (x: [string, string], y: [string, string]) => {
+    const [a, b] = [songParts(...x), songParts(...y)];
+    return a.title === b.title && a.artists.some((n) => b.artists.includes(n));
+  };
+  const k: [string, string] = ["Mr. Brightside", "The Killers"];
+  assert.ok(same(["Mr. Brightside - Remastered 2019", "The Killers"], k));
+  assert.ok(same(["Mr Brightside (Live)", "Someone, The Killers"], k)); // otro orden de artistas
+  assert.ok(same(["Mr. Brightside – 2019 Remaster", "The Killers"], k)); // guion largo
+  assert.ok(same(["Mr. Brightside feat. X", "The Killers"], k));
+  assert.ok(same(["Canción", "Ánimo feat. X"], ["cancion", "animo"]));
+  assert.ok(!same(["Smile Like You Mean It", "The Killers"], k));
+  assert.ok(!same(["Mr. Brightside", "Otro Artista"], k));
+  assert.deepEqual(songParts("X", "John Feathers feat. Ana").artists, ["johnfeathers", "ana"]);
 });

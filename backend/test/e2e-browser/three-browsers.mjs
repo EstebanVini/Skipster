@@ -1,14 +1,17 @@
 // E2E con 3 navegadores (host + 2 equipos) contra http://localhost:3001 sirviendo el build web (STATIC_DIR).
 // Requiere: npm i --no-save playwright-core; Chrome en /usr/bin/google-chrome.
-// Uso: node three-browsers.mjs [A|B|C|D|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa,
-//      D = sala inactiva 15 min (envejece updatedAt en Mongo; requiere MONGODB_URI y espera el barrido de 60 s).
+// Uso: node three-browsers.mjs [A|B|C|D|E|F|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa,
+//      D = sala inactiva 15 min (envejece updatedAt en Mongo; requiere MONGODB_URI y espera el barrido de 60 s),
+//      E = cambios 9 (renombrar equipo, Trivia 500, 1.ª carta automática, guía de colocar en la 2.ª ronda, fin inmediato
+//      por puntos, mazo espaciado; requiere MONGODB_URI), F = cancelar una partida ya iniciada.
+// CHROME=<ruta> cambia el ejecutable de Chrome.
 import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 const URL='http://localhost:3001';
 const PL=['https://open.spotify.com/playlist/2DGRjcP9vMJMxFyAlinMqZ?si=e40e3410170941ae','https://open.spotify.com/playlist/52usssg0jAup1UqEPdYc8J?si=34bfaee073984ae9'];
 const ONLY=(process.argv[2]||'all').toUpperCase();
 const run=k=>ONLY==='ALL'||ONLY===k;
-const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
 const errs=[];
 async function open(url,tag,w=430){
   // STORE=1: capturas en alta resolución (×2.5) para la ficha de Play Store.
@@ -120,7 +123,9 @@ if(run('A')){
   await chip(h,'Clásico').click(); await sleep(500);
 
   const t0=await joinTeam(code,null,'teamA0');
-  check('A3 equipo 1 se une con "Equipo 1" precargado sin escribir', t0.pre==='Equipo 1' && /Equipo 1/.test(await bodyOf(t0)));
+  // El nombre ahora va en un campo editable: se espera a que el lobby termine de pintarse.
+  let b0=''; for(let i=0;i<10&&!/Equipo 1/.test(b0);i++){ b0=await bodyOf(t0); if(!/Equipo 1/.test(b0)) await sleep(500); }
+  check('A3 equipo 1 se une con "Equipo 1" precargado sin escribir', t0.pre==='Equipo 1' && /Equipo 1/.test(b0));
   const t1=await joinTeam(code,'Skate Crew','teamA1');
   check('A3 equipo 2 ve "Equipo 2" precargado y lo edita (pre='+JSON.stringify(t1.pre)+')', t1.pre==='Equipo 2' && /Skate Crew/.test(await bodyOf(t1)));
   check('A3 host ve ambos nombres', /Equipo 1/.test(await bodyOf(h))&&/Skate Crew/.test(await bodyOf(h)));
@@ -194,6 +199,98 @@ if(run('D')){
   await snap(t1c,'D-home-limpio');
 }
 
+// ---- Escenario E: cambios 9 ----
+async function startGame(host,teams,lists){
+  for(const [i,t] of teams.entries()){ await importPlaylist(t,lists[i]); await t.getByRole('button',{name:'Estoy listo'}).click(); await sleep(1500); }
+  await (await reveal(host,'button','Iniciar partida')).click(); await sleep(3000);
+}
+if(run('E')){
+  const host=await open(URL+'/','hostE');
+  const code=await createRoom(host);
+  await openSections(host);
+  await chip(host,'Trivia').click(); await sleep(900);
+  check('E1 al elegir Trivia el objetivo de puntos pasa a 500', /Objetivo de puntos 500/.test(await bodyOf(host)));
+  await chip(host,'Clásico').click(); await sleep(900);
+  check('E1 al volver a Clásico el objetivo vuelve a 1000', /Objetivo de puntos 1000/.test(await bodyOf(host)));
+  await chip(host,'Solo puntos').click(); await sleep(600);
+  await step(host,'Objetivo de puntos','Menos',17); await sleep(600);
+  check('E1 objetivo de puntos 150 (Solo puntos)', /Objetivo de puntos 150/.test(await bodyOf(host)));
+  const teams=[await joinTeam(code,null,'teamE0'),await joinTeam(code,null,'teamE1')];
+  const tb=teams[0].getByRole('textbox',{name:/Nombre del equipo/});
+  for(let k=0;k<4&&!/Los Rockeros/.test(await bodyOf(host));k++){ await tb.click(); await tb.fill('Los Rockeros'); await sleep(400); await teams[0].keyboard.press('Enter'); await sleep(1500); }
+  check('E2 el equipo cambia su nombre en el lobby y lo ven host y el otro equipo', /Los Rockeros/.test(await bodyOf(host))&&/Los Rockeros/.test(await bodyOf(teams[1])));
+  await snap(teams[0],'E-rename');
+  await startGame(host,teams,PL);
+  // Mazo: orden de juego = deck.remaining desde el final. Playlists de 100 y 15: con 15 de la chica caben 45 sin 3 seguidas.
+  const {MongoClient}=await import('mongodb');
+  const mc=await MongoClient.connect(process.env.MONGODB_URI);
+  const mt=await mc.db().collection('matches').findOne({roomCode:code}); await mc.close();
+  const order=[...mt.deck.remaining].reverse().map(t=>t.title.split(' ')[0]).slice(0,40);
+  const triple=order.findIndex((x,i)=>i>=2&&x===order[i-1]&&x===order[i-2]);
+  check('E3 mazo mezclado: sin 3 seguidas de la misma playlist en las primeras 40 ('+order.join('').replace(/big/g,'B').replace(/small/g,'s')+')', triple===-1);
+  const names=['Los Rockeros','Equipo 2'];
+  const guides=[];
+  const dismiss=async()=>{ for(const [pi,pg] of [host,...teams].entries()){ if(!(await vis(pg,'button','Entendido'))) continue;
+    const tn=(await bodyOf(host)).match(/Turno (\d+)/); guides.push({who:pi,turn:tn?+tn[1]:0,text:await bodyOf(pg)});
+    await pg.getByRole('button',{name:'Entendido'}).first().click({force:true,timeout:3000}).catch(()=>{}); await sleep(600);} };
+  let over=false, autoOk=0, placeGuideTurn=0;
+  for(let turn=1;turn<=3&&!over;turn++){
+    const at=teams[(turn-1)%2];
+    await dismiss();
+    await (await reveal(host,'button','Reproducir canción')).click(); await sleep(1800);
+    await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200);
+    await dismiss();
+    const year=+((await bodyOf(host)).match(/Año: (\d{4})/)?.[1]??0);
+    await host.getByRole('button',{name:'Sí',exact:true}).click(); await sleep(1800);
+    if(turn<=2){
+      const ab=await bodyOf(at);
+      const ok=!(await vis(at,'button',/Colocar aquí/))&&new RegExp('\\b'+year+'\\b').test(ab)&&(await vis(at,'button','Adivinar Álbum'));
+      if(ok) autoOk++;
+      check('E4 t'+turn+': la 1.ª carta ('+year+') queda en la línea sin tocar «Colocar aquí» y pasa al bono', ok);
+      if(turn===1) await snap(at,'E-auto-placed');
+      await dismiss();
+      await at.getByRole('button',{name:'Pasar'}).click(); await sleep(1500);
+      await dismiss();
+      await (await reveal(host,'button','Siguiente turno')).click(); await sleep(1800);
+      continue;
+    }
+    // t3 (2.ª ronda): elegir hueco a mano; la guía de colocar aparece aquí.
+    for(let k=0;k<4;k++){ await sleep(500); const g=await bodyOf(at); if(/«Antes» o «Después»/.test(g)&&await vis(at,'button','Entendido')){placeGuideTurn=turn; await snap(at,'E-place-guide');} await dismiss(); }
+    const years=[...(await bodyOf(at)).matchAll(/\b(19\d\d|20\d\d)\b/g)].map(m=>+m[1]).filter(y=>y!==year);
+    const sorted=[...new Set(years)].sort((a,c)=>a-c);
+    let idx=sorted.findIndex(v=>v>=year), side='Antes'; if(idx===-1){idx=sorted.length-1;side='Después';}
+    await at.getByRole('button',{name:new RegExp(String(sorted[idx]))}).first().click(); await sleep(900);
+    await at.getByRole('button',{name:new RegExp(side)}).first().click(); await sleep(2000);
+    over=await vis(host,'button','Volver al inicio');
+    check('E6 al llegar a 150 pts la partida termina en ese momento (sin bono ni "Siguiente turno")', over&&!(await vis(at,'button','Adivinar Álbum')));
+    check('E6 los equipos ven el fin de partida y el ganador', (await vis(teams[0],'button','Volver al inicio'))&&(await vis(teams[1],'button','Volver al inicio'))&&/Los Rockeros/.test(await bodyOf(teams[1])));
+    await snap(host,'E-over');
+  }
+  check('E5 recorrido guiado: la guía de colocar sale en el 2.º turno del equipo (turno '+placeGuideTurn+')', placeGuideTurn===3);
+  check('E5 la guía de colocar no salió en la 1.ª ronda', !guides.some(g=>g.turn<=2&&/«Antes» o «Después»/.test(g.text)));
+}
+
+// ---- Escenario F: cancelar una partida ya iniciada (cambios 9) ----
+if(run('F')){
+  const host=await open(URL+'/','hostF');
+  const code=await createRoom(host);
+  const teams=[await joinTeam(code,null,'teamF0'),await joinTeam(code,null,'teamF1')];
+  await startGame(host,teams,PL);
+  check('F1 partida iniciada', await vis(host,'button','Reproducir canción')||/Turno 1/.test(await bodyOf(host)));
+  // Cierra el paso del recorrido guiado: su capa tapa el resto de la pantalla.
+  if(await vis(host,'button','Entendido')){ await host.getByRole('button',{name:'Entendido'}).first().click({force:true}); await sleep(800); }
+  await (await reveal(host,'button',/Cancelar partida/)).click(); await sleep(900);
+  check('F2 pide confirmación', /¿Cancelar la partida\?/.test(await bodyOf(host)));
+  await snap(host,'F-confirm');
+  await host.getByRole('alertdialog').getByRole('button',{name:'Volver'}).click(); await sleep(1500);
+  check('F2 «Volver» no cancela', new globalThis.URL(host.url()).pathname!=='/'&&/Turno 1/.test(await bodyOf(host)));
+  await (await reveal(host,'button',/Cancelar partida/)).click(); await sleep(900);
+  await host.getByRole('alertdialog').getByRole('button',{name:'Cancelar partida'}).click(); await sleep(3000);
+  const atHome=p=>new globalThis.URL(p.url()).pathname==='/';
+  check('F3 host y equipos vuelven a inicio', atHome(host)&&atHome(teams[0])&&atHome(teams[1]));
+  check('F3 sin tarjeta "Partida en curso" en el host', !/Partida en curso/.test(await bodyOf(host)));
+}
+
 // ---- Partida (CLASSIC o TRIVIA) ----
 async function game(mode){
   const T=mode==='TRIVIA', P=T?'C':'B';
@@ -229,7 +326,8 @@ async function game(mode){
     for(const [pi,pg] of [host,...teams].entries()){
       if(!(await vis(pg,'button','Entendido'))) continue;
       const gb=await bodyOf(pg), hb0=await bodyOf(host);
-      const tn=hb0.match(/Turno (\d+)/); if(tn&&+tn[1]>2) ctx.tourLate=true;
+      // La guía de colocar sale en la 2.ª ronda a propósito: la 1.ª carta se coloca sola (cambios 9).
+      const tn=hb0.match(/Turno (\d+)/); if(tn&&+tn[1]>2&&!/«Antes» o «Después»|coloca la canción por año/.test(gb)) ctx.tourLate=true;
       if(pi===0) ctx.tourHost=true; else ctx.tourTeam=true;
       await shot(pg,'guide-'+(pi===0?'host':'team'));
       const paused=pi===0&&/empiezan a correr/.test(gb);

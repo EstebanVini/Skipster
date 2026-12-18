@@ -311,11 +311,19 @@ class TeamGameScreen extends StatelessWidget {
     required bool iAmStealer,
   }) {
     final turn = s.currentTurn;
-    if (!s.settings.guidedTour ||
-        turn == null ||
-        turn.turnNumber > s.teams.length) {
-      return null;
+    if (!s.settings.guidedTour || turn == null) return null;
+    // La primera carta se coloca sola (línea vacía): la guía de colocar sale la primera vez que toca elegir
+    // hueco, en la 1.ª o 2.ª ronda.
+    if (s.status == MatchStatus.teamPlacement &&
+        isMine &&
+        turn.turnNumber <= 2 * s.teams.length) {
+      return const GuideStep(
+        'place',
+        'Toca una carta de tu línea del tiempo y elige «Antes» o «Después» según el año de la canción.',
+        target: _guideTimeline,
+      );
     }
+    if (turn.turnNumber > s.teams.length) return null;
     return switch (s.status) {
       MatchStatus.turnAudioPlayback when buzzOpen => const GuideStep(
         'buzz',
@@ -338,11 +346,6 @@ class TeamGameScreen extends StatelessWidget {
         'guess',
         'Di en voz alta el título y el artista. El host te califica.',
         target: _guideAction,
-      ),
-      MatchStatus.teamPlacement when isMine => const GuideStep(
-        'place',
-        'Toca una carta de tu línea del tiempo y elige «Antes» o «Después» según el año de la canción.',
-        target: _guideTimeline,
       ),
       MatchStatus.bonusDecision when isMine => const GuideStep(
         'bonus',

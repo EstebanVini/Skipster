@@ -110,13 +110,16 @@ class _TeamLobbyBody extends ConsumerWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                me.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              child: _NameField(
+                key: const Key('team-name'),
+                name: me.name,
+                label: 'Nombre del equipo',
                 style: theme.textTheme.headlineSmall,
+                onRename: (name) =>
+                    service.send('lobby:rename_team', {'teamName': name}),
               ),
             ),
+            const SizedBox(width: 8),
             NeonReadyBadge(ready: me.isReady, pendingLabel: 'Preparando'),
           ],
         ),
@@ -347,8 +350,9 @@ class _PlayerCard extends ConsumerWidget {
                     const VinylDisc(size: 28, spinning: true),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: _PlayerNameField(
+                      child: _NameField(
                         name: player.name,
+                        label: 'Nombre del jugador',
                         onRename: onRename,
                       ),
                     ),
@@ -551,18 +555,26 @@ class _AddPlayerRow extends StatelessWidget {
   );
 }
 
-/// Nombre editable del jugador; se confirma con Enter o al perder el foco.
-class _PlayerNameField extends StatefulWidget {
-  const _PlayerNameField({required this.name, required this.onRename});
+/// Nombre editable (equipo o jugador); se confirma con Enter o al perder el foco.
+class _NameField extends StatefulWidget {
+  const _NameField({
+    super.key,
+    required this.name,
+    required this.label,
+    required this.onRename,
+    this.style,
+  });
 
   final String name;
+  final String label;
   final Future<void> Function(String name) onRename;
+  final TextStyle? style;
 
   @override
-  State<_PlayerNameField> createState() => _PlayerNameFieldState();
+  State<_NameField> createState() => _NameFieldState();
 }
 
-class _PlayerNameFieldState extends State<_PlayerNameField> {
+class _NameFieldState extends State<_NameField> {
   late final _controller = TextEditingController(text: widget.name);
   final _focus = FocusNode();
 
@@ -575,7 +587,7 @@ class _PlayerNameFieldState extends State<_PlayerNameField> {
   }
 
   @override
-  void didUpdateWidget(_PlayerNameField old) {
+  void didUpdateWidget(_NameField old) {
     super.didUpdateWidget(old);
     if (old.name != widget.name && !_focus.hasFocus) {
       _controller.text = widget.name;
@@ -589,15 +601,23 @@ class _PlayerNameFieldState extends State<_PlayerNameField> {
     super.dispose();
   }
 
+  /// Enter y la pérdida de foco que le sigue llaman ambos a _commit: se envía una sola vez.
+  bool _pending = false;
+
   Future<void> _commit() async {
     final value = _controller.text.trim();
-    if (value == widget.name) return;
+    if (_pending || !mounted || value == widget.name) return;
     if (value.isEmpty) {
       _controller.text = widget.name;
       return;
     }
-    final ok = await guarded(context, () => widget.onRename(value));
-    if (!ok && mounted) _controller.text = widget.name;
+    _pending = true;
+    try {
+      final ok = await guarded(context, () => widget.onRename(value));
+      if (!ok && mounted) _controller.text = widget.name;
+    } finally {
+      _pending = false;
+    }
   }
 
   @override
@@ -605,17 +625,14 @@ class _PlayerNameFieldState extends State<_PlayerNameField> {
     controller: _controller,
     focusNode: _focus,
     maxLength: 40,
-    style: Theme.of(context).textTheme.titleMedium,
+    style: widget.style ?? Theme.of(context).textTheme.titleMedium,
     buildCounter: (
       _, {
       required currentLength,
       required isFocused,
       maxLength,
     }) => null,
-    decoration: const InputDecoration(
-      labelText: 'Nombre del jugador',
-      isDense: true,
-    ),
+    decoration: InputDecoration(labelText: widget.label, isDense: true),
     onSubmitted: (_) => _commit(),
   );
 }

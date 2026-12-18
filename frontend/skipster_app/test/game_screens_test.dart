@@ -919,6 +919,43 @@ void main() {
       },
     );
 
+    testWidgets(
+      'colocar: la guía sale en la 2.ª ronda (la 1.ª carta se coloca sola) y no en la 3.ª',
+      (tester) async {
+        // 2 equipos: turno 3 = 2.ª ronda.
+        await _pumpTeam(
+          tester,
+          'TEAM_PLACEMENT',
+          turnOverrides: {'turnNumber': 3},
+          extra: tour('SKP-0006'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.textContaining('elige «Antes» o «Después»'),
+          findsOneWidget,
+        );
+        await _pumpHost(
+          tester,
+          'TEAM_PLACEMENT',
+          turnOverrides: {'turnNumber': 4},
+          extra: tour('SKP-0006'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.textContaining('coloca la canción por año'),
+          findsOneWidget,
+        );
+        await _pumpTeam(
+          tester,
+          'TEAM_PLACEMENT',
+          turnOverrides: {'turnNumber': 5},
+          extra: tour('SKP-0007'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('guide-bubble')), findsNothing);
+      },
+    );
+
     testWidgets('pasar el host: tapa la canción hasta «Ya tengo el celular»', (
       tester,
     ) async {

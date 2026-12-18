@@ -34,6 +34,7 @@ class HostGameScreen extends StatefulWidget {
     required this.send,
     required this.onExit,
     this.embedBuilder = _defaultEmbed,
+    this.footer,
   });
 
   final HostState state;
@@ -42,6 +43,9 @@ class HostGameScreen extends StatefulWidget {
 
   /// Construye el reproductor del modal (inyectable: el WebView no existe en tests).
   final Widget Function(String spotifyId) embedBuilder;
+
+  /// Al pie de la consola (cancelar la partida).
+  final Widget? footer;
 
   @override
   State<HostGameScreen> createState() => _HostGameScreenState();
@@ -169,11 +173,17 @@ class _HostGameScreenState extends State<HostGameScreen> {
 
   GuideStep? _guideStep(HostState s, bool covered, bool paused) {
     final turn = s.currentTurn;
-    if (!s.settings.guidedTour ||
-        turn == null ||
-        turn.turnNumber > s.teams.length) {
-      return null;
+    if (!s.settings.guidedTour || turn == null) return null;
+    // La primera carta se coloca sola (línea vacía): la guía de colocar sale cuando toca elegir, hasta la 2.ª ronda.
+    if (s.status == MatchStatus.teamPlacement &&
+        turn.turnNumber <= 2 * s.teams.length) {
+      return const GuideStep(
+        'placement',
+        'El equipo coloca la canción por año en su línea del tiempo desde su celular. Aquí la ves.',
+        target: _guideTimeline,
+      );
     }
+    if (turn.turnNumber > s.teams.length) return null;
     if (covered) {
       return const GuideStep(
         'pass',
@@ -203,11 +213,6 @@ class _HostGameScreenState extends State<HostGameScreen> {
             '${paused ? ' Los ${s.settings.turnTimerSeconds} s empiezan a correr cuando toques «Entendido».' : ''}',
         target: _guideAction,
         onDone: paused ? _startTimer : null,
-      ),
-      MatchStatus.teamPlacement => const GuideStep(
-        'placement',
-        'El equipo coloca la canción por año en su línea del tiempo desde su celular. Aquí la ves.',
-        target: _guideTimeline,
       ),
       MatchStatus.bonusDecision => const GuideStep(
         'bonus',
@@ -461,6 +466,10 @@ class _HostGameScreenState extends State<HostGameScreen> {
                   : null,
             ),
           ),
+        ],
+        if (widget.footer case final footer?) ...[
+          const SizedBox(height: 24),
+          Center(child: footer),
         ],
       ],
     );

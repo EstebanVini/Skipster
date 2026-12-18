@@ -11,9 +11,9 @@
  *  - `timerEndsAt` y `serverNow` salen como epoch en milisegundos.
  *  - `winnerTeamIds: string[]` en lugar de `winnerTeamId` para representar empates.
  *  - Evento extra `host:kick_team { roomCode, teamId }` (solo en LOBBY) para sacar equipos intrusos.
- *  - Eventos extra solo en LOBBY: `host:update_settings { roomCode, settings: <parcial de ajustes> }` (se fusiona con los
+ *  - `host:update_settings { roomCode, settings: <parcial de ajustes> }` (solo LOBBY; se fusiona con los
  *    actuales y se valida con `settingsSchema`; `INVALID_INPUT` si no cumple) y `host:cancel_room { roomCode }`
- *    (esta última avisa a los equipos con `room:error` `ROOM_CANCELLED` y borra la sala).
+ *    (avisa a los equipos con `room:error` `ROOM_CANCELLED` y borra la sala).
  *  - `room:join_team.teamName` es opcional: sin nombre el servidor asigna `Equipo N` (único).
  *  - Flujo clásico: TURN_AUDIO_PLAYBACK → TURN_GUESSING_TIMER → grade_turn YES/PARTIAL ⇒ TEAM_PLACEMENT → select_slot.
  *    grade_turn NO, timer vencido o colocación incorrecta ⇒ STEAL_WINDOW (5 s: `timerEndsAt`; al vencer el servidor
@@ -31,7 +31,12 @@
  *    solo (BONUS_EXPIRED ⇒ TURN_SUMMARY sin intento de bono).
  *  - Recorrido guiado (`guidedTour`): en la primera ronda (turnNumber <= nº de equipos) TURN_GUESSING_TIMER empieza
  *    con `timerEndsAt = null` (pausado) hasta `host:start_timer`; se puede calificar igual con el timer pausado.
- *  - Victoria (NEXT_TURN): `winCondition` BOTH | POINTS | CARDS con `targetPoints` y `targetTimelineLength`.
+ *  - Victoria: `winCondition` BOTH | POINTS | CARDS con `targetPoints` y `targetTimelineLength`; se revisa tras cada
+ *    acción, así que la partida termina en cuanto un equipo cumple (aunque sea a mitad de turno).
+ *  - Línea vacía: al calificar YES/PARTIAL (o aprobar un robo) la carta se coloca sola en el hueco 0.
+ *  - Al cambiar `gameMode` sin `targetPoints` en el parcial, el objetivo pasa a 500 (Trivia) o 1000 (Clásico).
+ *  - `lobby:rename_team { roomCode, teamName }` (solo LOBBY; `NAME_TAKEN` si choca).
+ *  - `host:cancel_room` vale en cualquier estado (también con la partida iniciada).
  */
 import { z } from "zod";
 
@@ -161,7 +166,12 @@ export interface Match {
 export const ROOM_CODE_RE = /^SKP-\d{4}$/;
 const roomCode = z.string().regex(ROOM_CODE_RE);
 const token = z.uuid();
-const name = z.string().trim().min(1).max(40);
+// Sin caracteres de control/invisibles ni espacios repetidos: "Equipo 1\u200B" no debe pasar por otro nombre.
+const name = z
+  .string()
+  .max(200)
+  .transform((s) => s.normalize("NFKC").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim())
+  .pipe(z.string().min(1).max(40));
 
 export const payloads = {
   "room:join_host": z.object({ roomCode, hostToken: token }),
@@ -173,6 +183,7 @@ export const payloads = {
       .array(z.object({ name, playlistIds: z.array(z.string().regex(/^[a-zA-Z0-9]{1,64}$/)).max(10) }))
       .max(10),
   }),
+  "lobby:rename_team": z.object({ roomCode, teamId: z.string().optional(), teamName: name }),
   "lobby:toggle_ready": z.object({ roomCode, teamId: z.string().optional(), isReady: z.boolean() }),
   "game:start": z.object({ roomCode }),
   "host:embed_closed": z.object({ roomCode }),

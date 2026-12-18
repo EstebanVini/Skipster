@@ -94,17 +94,21 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
     // Al deduplicar gana la versión más antigua (la original, no el remaster/recopilatorio).
     orderBy: [{ releaseYear: "asc" }, { spotifyId: "asc" }],
   });
-  // La misma canción puede venir con otro spotifyId (single/álbum/remaster) en otra playlist: una sola carta por partida.
-  const bySong = new Map<string, DeckTrack>();
+  // La misma canción puede venir con otro spotifyId (single/álbum/remaster/otro orden de artistas) en otra playlist:
+  // una sola carta por partida. Misma canción = mismo título normalizado y al menos un artista en común.
+  const byTitle = new Map<string, { artists: Set<string>; track: DeckTrack }[]>();
+  const deck: DeckTrack[] = [];
   for (const r of rows) {
     const playlistIds = r.playlists.map((p) => p.playlistId);
-    const key = songKey(r.title, r.artist);
-    const seen = bySong.get(key);
+    const { title, artists } = songParts(r.title, r.artist);
+    const same = byTitle.get(title) ?? [];
+    // Título vacío tras normalizar (solo paréntesis/emojis): no se deduplica para no fusionar canciones distintas.
+    const seen = title ? same.find((x) => artists.some((a) => x.artists.has(a))) : undefined;
     if (seen) {
-      seen.playlistIds = [...new Set([...seen.playlistIds, ...playlistIds])];
+      seen.track.playlistIds = [...new Set([...seen.track.playlistIds, ...playlistIds])];
       continue;
     }
-    bySong.set(key, {
+    const track = {
       spotifyId: r.spotifyId,
       title: r.title,
       artist: r.artist,
@@ -112,16 +116,19 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
       releaseYear: r.releaseYear!,
       coverUrl: r.coverUrl,
       playlistIds,
-    });
+    };
+    same.push({ artists: new Set(artists), track });
+    byTitle.set(title, same);
+    deck.push(track);
   }
-  return [...bySong.values()];
+  return deck;
 }
 
-/** Clave de canción: título sin "(…)", "[…]" ni " - Remastered…" + primer artista; sin acentos ni signos. */
-export function songKey(title: string, artist: string): string {
+/** Título sin "(…)", "[…]", " - Remastered…" ni "feat. …" y la lista de artistas; todo sin acentos ni signos. */
+export function songParts(title: string, artist: string): { title: string; artists: string[] } {
   const norm = (x: string) =>
     x.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const t = title.replace(/\s*[([].*?[)\]]/g, "").split(" - ")[0]!;
-  const a = artist.split(/,|&| feat\.?| ft\.?| x /i)[0]!;
-  return `${norm(t)}|${norm(a)}`;
+  const t = title.replace(/\s*[([].*?[)\]]/g, "").split(/\s[-–—]\s/)[0]!.split(/\s(?:feat|ft)\.?\s/i)[0]!;
+  const artists = artist.split(/,|&|;|\/|\s(?:feat|ft)\.?\s|\sx\s|\swith\s/i).map(norm).filter(Boolean);
+  return { title: norm(t), artists };
 }

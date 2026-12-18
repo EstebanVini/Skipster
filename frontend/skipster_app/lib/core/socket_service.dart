@@ -338,7 +338,7 @@ class SocketService {
   Future<void> gradeSteal(bool approved) =>
       send('host:grade_steal', {'approved': approved});
 
-  /// Cancela la sala (solo host, solo en LOBBY).
+  /// Cancela la sala o la partida en curso (solo host).
   Future<void> cancelRoom() => send('host:cancel_room');
 
   /// No emite con el transporte caído: socket.io lo dejaría en buffer y se enviaría

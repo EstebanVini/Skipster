@@ -37,6 +37,7 @@ class HostLobbyScreen extends StatelessWidget {
           : Consumer(
               builder: (context, ref, _) => HostGameScreen(
                 state: state,
+                footer: CancelRoomButton(roomKey: key, started: true),
                 send: ref.read(socketServiceProvider(key)).send,
                 onExit: () {
                   unawaited(
@@ -191,43 +192,69 @@ class _HostLobbyBody extends ConsumerWidget {
             ),
           ),
         const SizedBox(height: 16),
-        TextButton.icon(
-          icon: const Icon(Icons.cancel_outlined),
-          label: const Text('Cancelar sala'),
-          style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
-          onPressed: () async {
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('¿Cancelar la sala?'),
-                content: const Text(
-                  'Se cerrará para todos los equipos y no se podrá recuperar.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Volver'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(96, 44),
-                    ),
-                    child: const Text('Cancelar sala'),
-                  ),
-                ],
-              ),
-            );
-            if (ok != true || !context.mounted) return;
-            final store = ref.read(sessionStoreProvider);
-            final router = GoRouter.of(context);
-            final done = await guarded(context, service.cancelRoom);
-            if (!done) return;
-            await store.clear(SessionRole.host, state.roomCode);
-            router.go('/');
-          },
-        ),
+        CancelRoomButton(roomKey: roomKey),
       ],
+    );
+  }
+}
+
+/// Cancela la sala (lobby) o la partida ya iniciada, con confirmación. Solo host.
+class CancelRoomButton extends ConsumerWidget {
+  const CancelRoomButton({
+    super.key,
+    required this.roomKey,
+    this.started = false,
+  });
+
+  final RoomKey roomKey;
+
+  /// La partida ya empezó: cambia los textos.
+  final bool started;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TextButton.icon(
+      icon: const Icon(Icons.cancel_outlined),
+      label: Text(started ? 'Cancelar partida' : 'Cancelar sala'),
+      style: TextButton.styleFrom(
+        foregroundColor: Theme.of(context).colorScheme.error,
+      ),
+      onPressed: () async {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              started ? '¿Cancelar la partida?' : '¿Cancelar la sala?',
+            ),
+            content: Text(
+              started
+                  ? 'La partida termina ya para todos los equipos, sin ganador, y no se podrá recuperar.'
+                  : 'Se cerrará para todos los equipos y no se podrá recuperar.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Volver'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: FilledButton.styleFrom(minimumSize: const Size(96, 44)),
+                child: Text(started ? 'Cancelar partida' : 'Cancelar sala'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true || !context.mounted) return;
+        final store = ref.read(sessionStoreProvider);
+        final router = GoRouter.of(context);
+        final done = await guarded(
+          context,
+          ref.read(socketServiceProvider(roomKey)).cancelRoom,
+        );
+        if (!done) return;
+        await store.clear(SessionRole.host, roomKey.$2);
+        router.go('/');
+      },
     );
   }
 }
