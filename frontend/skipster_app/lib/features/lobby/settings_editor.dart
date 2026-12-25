@@ -239,14 +239,6 @@ class _SettingsEditorState extends State<SettingsEditor> {
                   _apply(s.copyWith(bonusOnPartial: v), {'bonusOnPartial': v}),
             ),
             pts(
-              'Penalización por Skip',
-              s.pointsSkipPenalty,
-              -1000,
-              0,
-              (v) => s.copyWith(pointsSkipPenalty: v),
-              'pointsSkipPenalty',
-            ),
-            pts(
               'Puntos: bono acertado',
               s.pointsBonusWin,
               0,

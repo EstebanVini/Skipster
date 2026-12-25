@@ -15,6 +15,8 @@ import '../../shared/widgets/guide_overlay.dart';
 import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/responsive_body.dart';
 import '../../shared/widgets/spotify_embed/spotify_embed_player.dart';
+import '../../shared/widgets/spotify_embed/spotify_embed_url.dart';
+import '../lobby/team_lobby_screen.dart';
 import '../team/game_over_screen.dart';
 import '../team/timeline_view.dart';
 
@@ -23,8 +25,8 @@ const _guideAction = GlobalObjectKey('guide-host-action');
 const _guideTimeline = GlobalObjectKey('guide-host-timeline');
 const _guidePass = GlobalObjectKey('guide-host-pass');
 
-Widget _defaultEmbed(String spotifyId) =>
-    SpotifyEmbedPlayer(spotifyId: spotifyId);
+Widget _defaultEmbed(String spotifyId, VoidCallback onEnded) =>
+    SpotifyEmbedPlayer(spotifyId: spotifyId, onEnded: onEnded);
 
 /// Consola del Host fuera del lobby: un cuerpo por [MatchStatus] y el marcador siempre visible.
 class HostGameScreen extends StatefulWidget {
@@ -42,7 +44,8 @@ class HostGameScreen extends StatefulWidget {
   final VoidCallback onExit;
 
   /// Construye el reproductor del modal (inyectable: el WebView no existe en tests).
-  final Widget Function(String spotifyId) embedBuilder;
+  /// Debe llamar a `onEnded` cuando termina la canción.
+  final Widget Function(String spotifyId, VoidCallback onEnded) embedBuilder;
 
   /// Al pie de la consola (cancelar la partida).
   final Widget? footer;
@@ -52,7 +55,7 @@ class HostGameScreen extends StatefulWidget {
 }
 
 class _HostGameScreenState extends State<HostGameScreen> {
-  // El modal sigue el estado vivo: si el equipo usa Skip con el modal abierto, cambia la canción.
+  // El modal sigue el estado vivo: se cierra solo si el equipo usa Skip (o en Trivia alguien pulsa).
   late final _live = ValueNotifier<HostState>(widget.state);
   bool _embedOpen = false;
 
@@ -77,27 +80,86 @@ class _HostGameScreenState extends State<HostGameScreen> {
   Future<void> _openEmbed() async {
     if (_embedOpen) return;
     _embedOpen = true;
-    await showDialog<void>(
+    final songId = _live.value.currentTurn?.track?.spotifyId;
+    final start = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _EmbedDialog(
         live: _live,
         embedBuilder: widget.embedBuilder,
-        // Trivia: un buzz interrumpe el audio y el modal se cierra solo.
         autoClose: (st) =>
-            st.settings.gameMode == GameMode.trivia &&
-            st.status != MatchStatus.turnAudioPlayback,
+            // Skip: cambia la canción; se vuelve a abrir con «Reproducir canción».
+            st.currentTurn?.track?.spotifyId != songId ||
+            // Trivia: un buzz interrumpe el audio.
+            (st.settings.gameMode == GameMode.trivia &&
+                st.status != MatchStatus.turnAudioPlayback),
       ),
     );
     _embedOpen = false;
     if (!mounted) return;
-    // Cerrarlo es lo que arranca el temporizador autoritativo del servidor.
-    if (_live.value.status == MatchStatus.turnAudioPlayback) {
+    // Solo «Iniciar cuenta regresiva» arranca el temporizador autoritativo del servidor (no el cierre automático).
+    if (start == true && _live.value.status == MatchStatus.turnAudioPlayback) {
       await widget.send(
         'host:embed_closed',
       ); // errores: los muestra el AsyncButton que nos llamó
     }
   }
+
+  /// Playlists de cada equipo en plena partida: el servidor rearma la cola de canciones.
+  Future<void> _openPlaylists() => showDialog<void>(
+    context: context,
+    // Messenger propio: los errores (import, NAME_TAKEN…) se ven sobre el diálogo y no detrás de la barrera.
+    builder: (context) => ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: AlertDialog(
+          title: const Text('Playlists de la partida'),
+          content: SizedBox(
+            width: 520,
+            child: ValueListenableBuilder<HostState>(
+              valueListenable: _live,
+              builder: (context, s, _) => SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Canciones en la cola: ${s.deckRemaining}',
+                      key: const Key('deck-remaining'),
+                    ),
+                    for (final t in s.teams) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        t.name,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 8),
+                      TeamPlayersEditor(
+                        key: ValueKey(t.teamId),
+                        players: t.players,
+                        latest: () =>
+                            _teamOf(_live.value, t.teamId)?.players ??
+                            t.players,
+                        send: (players) => widget.send('host:update_team', {
+                          'teamId': t.teamId,
+                          'players': players,
+                        }),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Listo'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -203,7 +265,7 @@ class _HostGameScreenState extends State<HostGameScreen> {
             ? 'Eres el host: toca «Reproducir canción» para que todos la escuchen. '
                   'Los equipos pulsan ¡RESPONDER! en su celular: el primero gana el turno.'
             : 'Eres el host: toca «Reproducir canción» para que todos la escuchen. '
-                  'Cuando terminen, toca «Cerrar y empezar».',
+                  'Al terminar la canción, toca «Iniciar cuenta regresiva».',
         target: _guideAction,
       ),
       // Id por turno: cada turno pausado de la primera ronda vuelve a mostrar el paso (y a arrancar el timer).
@@ -467,8 +529,17 @@ class _HostGameScreenState extends State<HostGameScreen> {
             ),
           ),
         ],
+        const SizedBox(height: 24),
+        Center(
+          child: TextButton.icon(
+            key: const Key('edit-playlists'),
+            icon: const Icon(Icons.queue_music),
+            label: const Text('Playlists'),
+            onPressed: _openPlaylists,
+          ),
+        ),
         if (widget.footer case final footer?) ...[
-          const SizedBox(height: 24),
+          const SizedBox(height: 8),
           Center(child: footer),
         ],
       ],
@@ -613,7 +684,7 @@ class _EmbedDialog extends StatefulWidget {
   });
 
   final ValueListenable<HostState> live;
-  final Widget Function(String spotifyId) embedBuilder;
+  final Widget Function(String spotifyId, VoidCallback onEnded) embedBuilder;
   final bool Function(HostState) autoClose;
 
   @override
@@ -623,64 +694,89 @@ class _EmbedDialog extends StatefulWidget {
 class _EmbedDialogState extends State<_EmbedDialog> {
   bool _closing = false;
 
+  /// La canción terminó: aparece «Iniciar cuenta regresiva».
+  bool _ended = false;
+
+  /// Salió por el respaldo, no porque el embed avisara.
+  bool _byFallback = false;
+  late final String? _id = widget.live.value.currentTurn?.track?.spotifyId;
+
+  // ponytail: si el embed nunca avisa del final (sin red, cambio de Spotify), el botón sale a los 60 s
+  // para no dejar la partida atascada; con el preview sin tocar a tiempo puede salir antes de que termine.
+  late final Timer _fallback;
+
+  void _end() {
+    if (mounted && !_ended) setState(() => _ended = true);
+  }
+
   @override
   void initState() {
     super.initState();
     widget.live.addListener(_check);
+    _fallback = Timer(const Duration(seconds: 60), () {
+      if (_ended) return;
+      debugPrint('[embed] sin aviso de fin de canción; respaldo de 60 s');
+      _byFallback = true;
+      _end();
+    });
   }
 
   @override
   void dispose() {
+    _fallback.cancel();
     widget.live.removeListener(_check);
     super.dispose();
   }
 
   void _check() {
-    if (_closing || !widget.autoClose(widget.live.value)) return;
-    _closing = true;
+    if (!widget.autoClose(widget.live.value)) return;
     // Fuera del frame en curso: el pop desmonta el embed (queda en about:blank).
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).pop();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _close(false));
   }
 
-  ValueListenable<HostState> get live => widget.live;
-  Widget Function(String spotifyId) get embedBuilder => widget.embedBuilder;
+  /// Un solo pop: el cierre automático y el botón pueden coincidir en el mismo frame.
+  void _close(bool start) {
+    if (_closing || !mounted) return;
+    _closing = true;
+    Navigator.of(context).pop(start);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final id = _id;
+    // Sin canción reproducible no hay final que esperar.
+    final ready = _ended || id == null || spotifyEmbedUri(id) == null;
     return AlertDialog(
       title: const Text('Reproduce la canción'),
       content: SizedBox(
         width: 420,
-        child: ValueListenableBuilder<HostState>(
-          valueListenable: live,
-          builder: (context, s, _) {
-            final id = s.currentTurn?.track?.spotifyId;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (id == null)
-                  const Text('Sin canción en turno')
-                else
-                  embedBuilder(id),
-                const SizedBox(height: 12),
-                const Text(
-                  'Al cerrar empieza el temporizador del equipo.',
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            );
-          },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (id == null)
+              const Text('Sin canción en turno')
+            else
+              widget.embedBuilder(id, _end),
+            const SizedBox(height: 12),
+            Text(
+              !ready
+                  ? 'Cuando termine la canción podrás iniciar la cuenta regresiva.'
+                  : _byFallback
+                  ? 'No detectamos el final: inicia cuando terminen de escuchar.'
+                  : 'Al iniciar empieza el temporizador del equipo.',
+              textAlign: TextAlign.center,
+            ),
+          ],
         ),
       ),
       actions: [
-        FilledButton(
-          key: const Key('close-embed'),
-          style: FilledButton.styleFrom(minimumSize: const Size(160, 44)),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cerrar y empezar'),
-        ),
+        if (ready)
+          FilledButton(
+            key: const Key('close-embed'),
+            style: FilledButton.styleFrom(minimumSize: const Size(160, 44)),
+            onPressed: () => _close(true),
+            child: const Text('Iniciar cuenta regresiva'),
+          ),
       ],
     );
   }

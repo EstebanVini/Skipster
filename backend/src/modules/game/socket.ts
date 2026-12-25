@@ -9,7 +9,7 @@ import { env } from "../../config/env.js";
 import { AppError as GameError } from "../../middlewares/errors.js";
 import { hitLimit } from "../../middlewares/rateLimit.js";
 import { getPlayableTracks } from "../music/playlistService.js";
-import { payloads, type ClientEvent, type DeckTrack, type Match } from "./contract.js";
+import { payloads, type ClientEvent, type DeckTrack, type Match, type Player } from "./contract.js";
 import { apply, nextTeamName, spreadDeck, type Action } from "./engine.js";
 import { deleteMatch, findMatch, matches, saveMatch } from "./match.model.js";
 import { toHostView, toTeamView } from "./sanitize.js";
@@ -160,13 +160,14 @@ export function createGameServer(io: Server) {
   }, 60_000);
   sweeper.unref();
 
-  async function buildDeck(m: Match): Promise<DeckTrack[]> {
+  /** `played`: ya jugadas (rearmado a media partida); se excluyen antes del tope MAX_DECK. */
+  async function buildDeck(teams: Match["teams"], played: string[] = []): Promise<DeckTrack[]> {
     const ownerOf = new Map<string, string>();
     // Personas que aportaron cada playlist (para no repetir persona 3 veces seguidas).
     const peopleOf = new Map<string, string[]>();
     // Equipos dueños de cada playlist (para deckMode OWN / INVERTED). Solo servidor.
     const teamsOf = new Map<string, string[]>();
-    for (const t of m.teams) {
+    for (const t of teams) {
       for (const p of t.players) {
         for (const id of p.playlistIds) {
           if (!ownerOf.has(id)) ownerOf.set(id, p.name);
@@ -175,7 +176,7 @@ export function createGameServer(io: Server) {
         }
       }
     }
-    const tracks = await getPlayableTracks([...ownerOf.keys()]);
+    const tracks = await getPlayableTracks([...ownerOf.keys()], new Set(played));
     // Fisher–Yates con azar criptográfico: el orden del mazo no debe ser predecible.
     for (let i = tracks.length - 1; i > 0; i--) {
       const j = randomInt(i + 1);
@@ -282,24 +283,34 @@ export function createGameServer(io: Server) {
       return;
     }
 
+    // playerId estable por nombre para que el cliente pueda usarlo como key.
+    const playersOf = (m: Match, id: string): Player[] =>
+      (p.players as { name: string; playlistIds: string[] }[]).map((pl) => ({
+        playerId: m.teams.find((t) => t.teamId === id)?.players.find((x) => x.name === pl.name)?.playerId ?? randomUUID(),
+        name: pl.name,
+        playlistIds: [...new Set(pl.playlistIds)],
+      }));
+
     const actions: Record<string, (m: Match) => Action | Promise<Action>> = {
-      "lobby:update_team": (m) => ({
-        type: "UPDATE_TEAM",
-        teamId,
-        players: (p.players as { name: string; playlistIds: string[] }[]).map((pl) => ({
-          // playerId estable por nombre para que el cliente pueda usarlo como key.
-          playerId: m.teams.find((t) => t.teamId === teamId)?.players.find((x) => x.name === pl.name)?.playerId ?? randomUUID(),
-          name: pl.name,
-          playlistIds: [...new Set(pl.playlistIds)],
-        })),
-      }),
+      "lobby:update_team": (m) => ({ type: "UPDATE_TEAM", teamId, players: playersOf(m, teamId) }),
+      // Partida en curso: el mazo restante se rearma con las playlists nuevas (el motor quita las ya jugadas).
+      "host:update_team": async (m) => {
+        const id = p.teamId as string;
+        // Rearmar el mazo cuesta (lee todas las playlists y bloquea la cola de la sala): tope propio y chequeos antes.
+        await limit(`ratelimit:rebuild:${roomCode}`, 10, 60);
+        if (!m.teams.some((t) => t.teamId === id)) throw new GameError("TEAM_NOT_FOUND", "Equipo no encontrado");
+        if (m.status === "LOBBY" || m.status === "GAME_OVER") throw new GameError("INVALID_STATE", "Esa acción no está disponible en este momento");
+        const players = playersOf(m, id);
+        const teams = m.teams.map((t) => (t.teamId === id ? { ...t, players } : t));
+        return { type: "UPDATE_PLAYLISTS", teamId: id, players, deck: await buildDeck(teams, m.deck.usedTrackIds) };
+      },
       "lobby:rename_team": () => ({ type: "RENAME_TEAM", teamId, name: p.teamName as string }),
       "lobby:toggle_ready": () => ({ type: "TOGGLE_READY", teamId, isReady: p.isReady as boolean }),
       // Precondiciones antes de leer playlists: armar el mazo cuesta y el motor las volvería a rechazar.
       "game:start": async (m) => {
         const precheck = apply(m, { type: "START", deck: [] }, new Date());
         if (!precheck.ok && precheck.code !== "NOT_ENOUGH_TRACKS") throw new GameError(precheck.code, precheck.message);
-        return { type: "START", deck: await buildDeck(m) };
+        return { type: "START", deck: await buildDeck(m.teams) };
       },
       "host:embed_closed": () => ({ type: "EMBED_CLOSED" }),
       "team:buzz": () => ({ type: "BUZZ", teamId }),

@@ -128,4 +128,7 @@ test("getPlayableTracks: la misma canción en dos playlists con otro spotifyId s
   const song = deck.find((t) => t.title.startsWith("Here Comes"))!;
   assert.equal(song.releaseYear, 1969);
   assert.deepEqual([...song.playlistIds].sort(), [PL1, PL2].sort());
+  // Rearmado a media partida: si ya se jugó el remaster, tampoco vuelve la versión de 1969.
+  const after = (await getPlayableTracks([PL1, PL2], new Set([ids[0]!]))).filter((t) => t.artist === "Beat");
+  assert.deepEqual(after.map((t) => t.title), ["Otra"]);
 });

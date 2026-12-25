@@ -24,7 +24,8 @@
  *  - Modo TRIVIA (`gameMode`): `activeTeamIndex = -1` (sanitize: `activeTeamId: null`) hasta que un equipo envía
  *    `team:buzz` en TURN_AUDIO_PLAYBACK o TRIVIA_BUZZ (audio ya cerrado); el primero toma el turno y arranca su timer
  *    (TURN_GUESSING_TIMER). Falla (NO, timer, colocación incorrecta) ⇒ `pointsTriviaFail`. host:next_turn vale en TRIVIA_BUZZ.
- *  - Skip: `Team.skips` son fichas (se gana 1 con grade YES o robo aprobado); con ficha no hay penalización.
+ *  - Skip: `Team.skips` son fichas (se gana 1 con grade YES o robo aprobado); saltar exige ficha (`NO_SKIPS` sin fichas).
+ *    `pointsSkipPenalty` ya no se usa; sigue en los ajustes para no romper APKs viejos que lo leen.
  *    Robar cuesta 1 ficha (`NO_SKIPS` sin fichas). `Team.skipsUsed` cuenta las fichas gastadas (skip o robo).
  *  - Mazo: cada canción del deck lleva `ownerTeamIds` (solo servidor; nunca sale por sanitize ni pasa a Turn.track).
  *  - BONUS_DECISION tiene cuenta atrás (`timerEndsAt` = ahora + `bonusDecisionSeconds`); al vencer el servidor pasa
@@ -37,6 +38,8 @@
  *  - Al cambiar `gameMode` sin `targetPoints` en el parcial, el objetivo pasa a 500 (Trivia) o 1000 (Clásico).
  *  - `lobby:rename_team { roomCode, teamName }` (solo LOBBY; `NAME_TAKEN` si choca).
  *  - `host:cancel_room` vale en cualquier estado (también con la partida iniciada).
+ *  - `host:update_team { roomCode, teamId, players }` (partida en curso): el host cambia las playlists de un equipo;
+ *    el mazo restante se rearma con las playlists nuevas (sin las canciones ya jugadas). `NOT_ENOUGH_TRACKS` si queda vacío.
  */
 import { z } from "zod";
 
@@ -173,16 +176,14 @@ const name = z
   .transform((s) => s.normalize("NFKC").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim())
   .pipe(z.string().min(1).max(40));
 
+const players = z
+  .array(z.object({ name, playlistIds: z.array(z.string().regex(/^[a-zA-Z0-9]{1,64}$/)).max(10) }))
+  .max(10);
+
 export const payloads = {
   "room:join_host": z.object({ roomCode, hostToken: token }),
   "room:join_team": z.object({ roomCode, teamName: name.optional(), reconnectToken: token.optional() }),
-  "lobby:update_team": z.object({
-    roomCode,
-    teamId: z.string().optional(),
-    players: z
-      .array(z.object({ name, playlistIds: z.array(z.string().regex(/^[a-zA-Z0-9]{1,64}$/)).max(10) }))
-      .max(10),
-  }),
+  "lobby:update_team": z.object({ roomCode, teamId: z.string().optional(), players }),
   "lobby:rename_team": z.object({ roomCode, teamId: z.string().optional(), teamName: name }),
   "lobby:toggle_ready": z.object({ roomCode, teamId: z.string().optional(), isReady: z.boolean() }),
   "game:start": z.object({ roomCode }),
@@ -201,5 +202,6 @@ export const payloads = {
   // ponytail: parcial sin validar aquí (`.partial()` de Zod 4 rellena defaults y pisaría ajustes); valida el motor con settingsSchema.
   "host:update_settings": z.object({ roomCode, settings: z.record(z.string().max(40), z.unknown()) }),
   "host:cancel_room": z.object({ roomCode }),
+  "host:update_team": z.object({ roomCode, teamId: z.uuid(), players }),
 } as const;
 export type ClientEvent = keyof typeof payloads;

@@ -15,7 +15,7 @@ Lee la lista de cambios que te presenté y genera un plan para implementarlos ut
 
 Si llegas al límite de créditos en esta sesión genera un archivo .md con los avances y lo que faltó terminar para que en una siguiente sesión se termine, se muy específico y ejecuta el comando "apagar" el la terminal para apagar el equipo, es un atajo que yo creé
 
-Una vez que termines el plan de implementación orquesta a los agentes para realizar los cambios hasta que funcione y lo puedas probar y realiza una prueba con 3 navegadores para confirmar que funciona correctamente
+Una vez que termines el plan de implementación orquesta a los agentes para realizar los cambios hasta que funcione y lo puedas probar y realiza una prueba con 3 navegadores para confirmar que funciona correctamente. crea una partida y utiliza los navegadores para las playlists utiliza las del jugador skipss43 que ya está registrado en ambos equipos y simula una partida completa para probar que funcione correctamente la aplicación (la partida que sea a 3 cartas y a 150 puntos para que no se tarde demasiado)
 
 Documenta los cambios realizados dentro de .claude/docs/cambios
 

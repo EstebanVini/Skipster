@@ -3,7 +3,8 @@
 // Uso: node three-browsers.mjs [A|B|C|D|E|F|all]   A = lobby/ajustes/buscador, B = CLASSIC completa, C = TRIVIA completa,
 //      D = sala inactiva 15 min (envejece updatedAt en Mongo; requiere MONGODB_URI y espera el barrido de 60 s),
 //      E = cambios 9 (renombrar equipo, Trivia 500, 1.ª carta automática, guía de colocar en la 2.ª ronda, fin inmediato
-//      por puntos, mazo espaciado; requiere MONGODB_URI), F = cancelar una partida ya iniciada.
+//      por puntos, mazo espaciado; requiere MONGODB_URI), F = cancelar una partida ya iniciada,
+//      G = cambios 10 (botón tras el preview, skip cierra el modal, skip solo con fichas, playlists en partida; jugador skipss43).
 // CHROME=<ruta> cambia el ejecutable de Chrome.
 import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -12,13 +13,15 @@ const PL=['https://open.spotify.com/playlist/2DGRjcP9vMJMxFyAlinMqZ?si=e40e34101
 const ONLY=(process.argv[2]||'all').toUpperCase();
 const run=k=>ONLY==='ALL'||ONLY===k;
 const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
-const errs=[];
+const errs=[]; const pages=[];
 async function open(url,tag,w=430){
   // STORE=1: capturas en alta resolución (×2.5) para la ficha de Play Store.
   const ctx=await b.newContext(process.env.STORE==='1'?{viewport:{width:w,height:900},deviceScaleFactor:2.5}:{viewport:{width:w,height:900}});
   const p=await ctx.newPage(); p.tag=tag;
   p.on('console',m=>{if(m.type()==='error')errs.push(tag+': '+m.text())});
   p.on('pageerror',e=>errs.push(tag+' PAGEERR: '+e.message));
+  p.on('response',r=>{if(r.status()===404)errs.push(tag+' 404 '+r.url());});
+  pages.push(p);
   await p.goto(url);
   await p.waitForSelector('flt-semantics-placeholder',{state:'attached',timeout:30000});
   for(let i=0;i<10;i++){ await p.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await p.waitForTimeout(700); if(await p.locator('flt-semantics').count()>0) break; }
@@ -38,6 +41,29 @@ const burst=async(p,name,ms,action=async()=>{})=>{
   await cdp.send('Page.startScreencast',{format:'jpeg',quality:85}); await action(); await sleep(ms+1200); // +1,2 s: confeti completo
   await cdp.send('Page.stopScreencast'); await cdp.detach(); writeFileSync('gif-'+name+'.json',JSON.stringify(ts));
 };
+// Reproduce el preview dentro del iframe de Spotify y espera «Iniciar cuenta regresiva» (sale al terminar, ~30 s).
+// Devuelve [ms hasta que apareció el botón, si estaba oculto al abrir].
+async function startCountdown(host){
+  const t0=Date.now(); let fr=null;
+  for(let i=0;i<40&&!fr;i++){ fr=host.frames().find(f=>f.url().includes('open.spotify.com/embed')); if(!fr) await sleep(300); }
+  const hidden=!(await vis(host,'button','Iniciar cuenta regresiva'));
+  await host.evaluate(()=>{ window.__m=[]; if(window.__l) return; window.__l=1; addEventListener('message',e=>window.__m.push(e.origin+' '+JSON.stringify(e.data).slice(0,200))); });
+  // La capa de semántica (activada solo por el arnés) tapa el iframe: se deja pasar el clic mientras tanto.
+  const pe=v=>host.evaluate(v=>{for(const e of document.querySelectorAll('flt-semantics-host,flt-semantics'))e.style.pointerEvents=v;},v);
+  let clicked=false;
+  for(let i=0;i<20&&!clicked;i++){
+    const bb=await fr?.locator('[data-testid="play-pause-button"]').first().boundingBox().catch(()=>null);
+    if(bb){ await pe('none'); await host.mouse.click(bb.x+bb.width/2,bb.y+bb.height/2); await pe(''); }
+    await sleep(1500);
+    clicked=await host.evaluate(()=>window.__m.some(x=>x.includes('playback_update'))).catch(()=>false);
+  }
+  await host.getByRole('button',{name:'Iniciar cuenta regresiva'}).waitFor({timeout:75000});
+  const ms=Date.now()-t0;
+  // Duración que reporta el embed (preview ~30 s; algunos son más cortos).
+  const dur=await host.evaluate(()=>Math.max(0,...window.__m.map(x=>+(x.match(/"duration":(\d+)/)?.[1]??0)))).catch(()=>0);
+  await host.getByRole('button',{name:'Iniciar cuenta regresiva'}).click(); await sleep(1200);
+  return [ms,hidden,dur];
+}
 const results=[]; const check=(name,ok)=>{results.push((ok?'PASS ':'FAIL ')+name);};
 const log=[];
 const coinsOf=body=>{const m=body.match(/Fichas de skip: (\d+), usadas (\d+)/);return m?[+m[1],+m[2]]:null;}; // fichas propias [tiene, usadas]
@@ -238,7 +264,7 @@ if(run('E')){
     const at=teams[(turn-1)%2];
     await dismiss();
     await (await reveal(host,'button','Reproducir canción')).click(); await sleep(1800);
-    await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200);
+    await startCountdown(host);
     await dismiss();
     const year=+((await bodyOf(host)).match(/Año: (\d{4})/)?.[1]??0);
     await host.getByRole('button',{name:'Sí',exact:true}).click(); await sleep(1800);
@@ -289,6 +315,107 @@ if(run('F')){
   const atHome=p=>new globalThis.URL(p.url()).pathname==='/';
   check('F3 host y equipos vuelven a inicio', atHome(host)&&atHome(teams[0])&&atHome(teams[1]));
   check('F3 sin tarjeta "Partida en curso" en el host', !/Partida en curso/.test(await bodyOf(host)));
+}
+
+// ---- Escenario G: cambios 10 (partida completa a 3 cartas y 150 pts con las playlists de skipss43 en ambos equipos) ----
+// Agrega al jugador registrado con el buscador (sin semántica: con ella Flutter web vacía el campo al llegar resultados).
+async function addRegistered(t,q){
+  for(let k=0;k<4&&!/15 canciones/.test(await bodyOf(t));k++){
+    await t.reload(); await t.waitForTimeout(6000+k*2000);
+    await t.mouse.click(200,283); await sleep(500); await t.keyboard.type(q,{delay:80}); await sleep(2500);
+    for(let i=0;i<10;i++){ await t.evaluate(()=>document.querySelector('flt-semantics-placeholder')?.click()); await sleep(700); if(await t.locator('flt-semantics').count()>0) break; }
+    await sleep(800); await t.getByText(q).first().click({timeout:5000}).catch(()=>{}); await sleep(2500);
+  }
+}
+// Botón `name` en la misma fila (geometría) que el n-ésimo texto que cumple `re`.
+async function btnNear(p,re,name,n=0){
+  const tb=await p.getByText(re).nth(n).boundingBox(); let best=null,bd=1e9;
+  for(const x of await p.getByRole('button',{name}).all()){ const bb=await x.boundingBox(); if(!bb||!tb) continue;
+    const d=Math.abs(bb.y+bb.height/2-(tb.y+tb.height/2)); if(d<bd){bd=d;best=x;} }
+  return best;
+}
+const colaOf=async p=>+((await bodyOf(p)).match(/Canciones en la cola: (\d+)/)?.[1]??-1);
+if(run('G')){
+  const host=await open(URL+'/','hostG');
+  const code=await createRoom(host);
+  await openSections(host);
+  await step(host,'Objetivo de cartas','Menos',7);
+  await step(host,'Objetivo de puntos','Menos',17); await sleep(600);
+  const lob=await bodyOf(host);
+  check('G0 ajustes: 3 cartas y 150 puntos', /Objetivo de cartas 3/.test(lob)&&/Objetivo de puntos 150/.test(lob));
+  const teams=[await joinTeam(code,null,'teamG0'),await joinTeam(code,null,'teamG1')];
+  for(const t of teams){ await addRegistered(t,'skipss43'); const b=await bodyOf(t); 
+    check('G0 '+t.tag+': skipss43 agregado con sus 2 playlists', /97 canciones|100 canciones/.test(b)&&/15 canciones/.test(b));
+    await t.getByRole('button',{name:'Estoy listo'}).click(); await sleep(1500); }
+  await (await reveal(host,'button','Iniciar partida')).click(); await sleep(3000);
+  const dismiss=async()=>{ for(const pg of [host,...teams]){ if(!(await vis(pg,'button','Entendido'))) continue;
+    await pg.getByRole('button',{name:'Entendido'}).first().click({force:true,timeout:3000}).catch(()=>{}); await sleep(600);} };
+  const NM=['Equipo 1','Equipo 2'];
+  let over=false, played=0;
+  for(let turn=1;turn<=14&&!over;turn++){
+    await dismiss();
+    const bh0=await bodyOf(host);
+    const ai=/Turno \d+: Equipo 1/.test(bh0)?0:1, at=teams[ai];
+    // G4: sin fichas el Skip está deshabilitado (turno 2: Equipo 2 aún no gana fichas).
+    if(turn===2){
+      const bt=await bodyOf(at);
+      check('G4 sin fichas: «Skip (sin fichas)» deshabilitado y sin opción de pagar con puntos', /Skip \(sin fichas\)[^\n]*\[disabled\]/.test(bt)&&!/pts \(sin fichas\)/.test(bt));
+      // G3: el host quita y agrega playlists en plena partida; la cola de canciones cambia.
+      await (await reveal(host,'button','Playlists')).click(); await sleep(1500);
+      const q0=await colaOf(host);
+      await (await btnNear(host,/^15 canciones$/,'Quitar playlist',0)).click(); await sleep(1500);
+      const q1=await colaOf(host);
+      await (await btnNear(host,/^15 canciones$/,'Quitar playlist',0)).click(); await sleep(1500);
+      const q2=await colaOf(host);
+      check('G3 quitar la playlist chica de un equipo no cambia la cola (el otro la tiene) y de ambos la reduce ('+q0+' → '+q1+' → '+q2+')', q0>0&&q1===q0&&q2<q1);
+      await snap(host,'G-playlists-removed');
+      const tb=host.getByRole('textbox',{name:/Link de la playlist del nuevo jugador/}).last();
+      await tb.click(); await tb.fill(PL[1]); await sleep(500); await host.keyboard.press('Enter');
+      let q3=q2; for(let k=0;k<30&&q3<=q2;k++){ await sleep(1000); q3=await colaOf(host); }
+      check('G3 agregar la playlist de nuevo (link) la devuelve a la cola ('+q2+' → '+q3+')', q3>q2);
+      const tb2=await bodyOf(teams[1]);
+      check('G3 el equipo sigue en la partida (sin errores) tras el cambio', /Turno \d+/.test(tb2)||/Es tu turno|Turno de/.test(tb2));
+      await host.getByRole('button',{name:'Listo'}).click(); await sleep(1200);
+    }
+    await (await reveal(host,'button','Reproducir canción')).click(); await sleep(1500);
+    // G2: con ficha, el skip con el modal abierto lo cierra y vuelve «Reproducir canción» con otra canción.
+    const sk=at.getByRole('button',{name:/Skip \(usa 1 ficha\)/});
+    if(!over&&await sk.isVisible().catch(()=>false)&&!results.some(r=>r.includes('G2'))){
+      const y0=(await bodyOf(host)).match(/Año: (\d{4})/)?.[1], c0=coinsOf(await bodyOf(at));
+      check('G1 al abrir el modal no hay botón «Iniciar cuenta regresiva»', !(await vis(host,'button','Iniciar cuenta regresiva')));
+      await sk.click(); await sleep(2500);
+      const hb=await bodyOf(host), c1=coinsOf(await bodyOf(at));
+      check('G2 skip con el modal abierto: el modal se cierra y vuelve «Reproducir canción»', !/Reproduce la canción/.test(hb)&&await vis(host,'button','Reproducir canción'));
+      check('G2 skip: canción nueva (año '+y0+' → '+hb.match(/Año: (\d{4})/)?.[1]+'), gasta 1 ficha '+JSON.stringify(c0)+' → '+JSON.stringify(c1), c0&&c1&&c1[0]===c0[0]-1&&scoreOf(await bodyOf(at),NM[ai])!==null);
+      await snap(host,'G-after-skip');
+      await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1500);
+    }
+    const [ms,hidden,dur]=await startCountdown(host);
+    if(turn===1) check('G1 «Iniciar cuenta regresiva» oculto al abrir y sale al terminar el preview ('+dur+' ms), no por el respaldo de 60 s ('+ms+' ms)', hidden&&dur>0&&ms>=dur&&ms<55000);
+    await dismiss();
+    const year=+((await bodyOf(host)).match(/Año: (\d{4})/)?.[1]??0);
+    await host.getByRole('button',{name:'Sí',exact:true}).click(); await sleep(2000);
+    await dismiss();
+    if(/Elige dónde va/.test(await bodyOf(at))){
+      // El equipo no ve la canción en juego: todos los años del cuerpo son de su línea (un año igual también vale).
+      const years=[...(await bodyOf(at)).matchAll(/\b(19\d\d|20\d\d)\b/g)].map(m=>+m[1]);
+      const sorted=[...new Set(years)].sort((a,c)=>a-c);
+      let idx=sorted.findIndex(v=>v>=year), side='Antes'; if(idx===-1){idx=sorted.length-1;side='Después';}
+      if(sorted.length){ await at.getByRole('button',{name:new RegExp(String(sorted[idx]))}).first().click().catch(()=>{}); await sleep(900);
+        await at.getByRole('button',{name:new RegExp(side)}).first().click().catch(()=>{}); await sleep(2000); }
+    }
+    played++;
+    over=await vis(host,'button','Volver al inicio'); if(over) break;
+    await dismiss();
+    if(await vis(at,'button','Pasar')){ await at.getByRole('button',{name:'Pasar'}).click(); await sleep(1500); }
+    if(await vis(host,'button',/Nadie roba/)){ await host.getByRole('button',{name:/Nadie roba/}).click(); await sleep(1500); }
+    over=await vis(host,'button','Volver al inicio'); if(over) break;
+    await dismiss();
+    if(await vis(host,'button','Siguiente turno')){ await (await reveal(host,'button','Siguiente turno')).click(); await sleep(1800); }
+  }
+  await snap(host,'G-over');
+  check('G5 partida completa: termina con un ganador ('+played+' turnos)', over&&(await vis(teams[0],'button','Volver al inicio'))&&(await vis(teams[1],'button','Volver al inicio')));
+  check('G2 el skip con ficha se probó', results.some(r=>r.startsWith('PASS G2')));
 }
 
 // ---- Partida (CLASSIC o TRIVIA) ----
@@ -418,17 +545,17 @@ async function game(mode){
       }
       if(T&&ctx.skipKeep){ // tras el skip el turno sigue siendo del mismo equipo: solo se reproduce y se cierra el audio
         ctx.skipKeep=false; await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
-        await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200); log.push('trivia: canción nueva tras skip, mismo turno'); continue;
+        await startCountdown(host); log.push('trivia: canción nueva tras skip, mismo turno'); continue;
       }
       await host.getByRole('button',{name:'Reproducir canción'}).click(); await sleep(1800);
       if(T){
         ctx.rounds++;
         const both=async()=>(await vis(teams[0],'button',/RESPONDER/))&&(await vis(teams[1],'button',/RESPONDER/));
         if(ctx.rounds===1){ // ronda 1: se pulsa DESPUÉS de cerrar el audio (estado TRIVIA_BUZZ)
-          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          await startCountdown(host);
           check(P+' tras cerrar el audio: ambos ven "¡RESPONDER!" y el host "Nadie responde"', (await both())&&(await vis(host,'button',/Nadie responde/)));
         } else if(ctx.rounds===2){ // ronda 2: nadie pulsa, el host pasa
-          await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1500);
+          await startCountdown(host);
           check(P+' ronda sin respuesta: ambos ven "¡RESPONDER!" tras cerrar el audio', await both());
           await host.getByRole('button',{name:/Nadie responde/}).click(); await sleep(1800);
           check(P+' "Nadie responde" avanza a una ronda nueva sin turno asignado', (await vis(host,'button','Reproducir canción'))&&!/Turno \d+: /.test(await bodyOf(host)));
@@ -459,7 +586,7 @@ async function game(mode){
         }
         continue;
       }
-      await host.getByRole('button',{name:'Cerrar y empezar'}).click(); await sleep(1200);
+      await startCountdown(host);
       check(P+' cerrar modal: iframe destruido (t'+turn+')', (await host.locator('iframe').count())===0);
       continue;
     }
@@ -515,7 +642,8 @@ async function game(mode){
 }
 if(run('B')) await game('CLASSIC');
 if(run('C')) await game('TRIVIA');
-}catch(e){console.log('ERR',e.stack||e.message); results.push('FAIL excepción: '+e.message);}
+}catch(e){console.log('ERR',e.stack||e.message); results.push('FAIL excepción: '+e.message);
+  for(const p of pages.slice(-3)){ await p.screenshot({path:'err-'+p.tag+'.png'}).catch(()=>{}); console.log('--- '+p.tag+'\n'+(await bodyOf(p)).slice(0,1500)); }}
 check('8 cero errores de consola', errs.length===0);
 console.log(results.join('\n'));console.log('ERRS',errs.slice(0,10));
 await b.close();process.exit(0);

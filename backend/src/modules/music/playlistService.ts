@@ -85,8 +85,11 @@ export interface DeckTrack {
   playlistIds: string[];
 }
 
-/** Canciones jugables (sin duplicados) de un conjunto de playlists. */
-export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrack[]> {
+/**
+ * Canciones jugables (sin duplicados) de un conjunto de playlists. `played` = spotifyIds ya jugados en la partida:
+ * se quitan junto con sus otras versiones (al rearmar el mazo a media partida).
+ */
+export async function getPlayableTracks(playlistIds: string[], played: ReadonlySet<string> = new Set()): Promise<DeckTrack[]> {
   if (playlistIds.length === 0) return [];
   const rows = await prisma.track.findMany({
     where: { isPlayable: true, releaseYear: { not: null }, playlists: { some: { playlistId: { in: playlistIds } } } },
@@ -96,8 +99,8 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
   });
   // La misma canción puede venir con otro spotifyId (single/álbum/remaster/otro orden de artistas) en otra playlist:
   // una sola carta por partida. Misma canción = mismo título normalizado y al menos un artista en común.
-  const byTitle = new Map<string, { artists: Set<string>; track: DeckTrack }[]>();
-  const deck: DeckTrack[] = [];
+  const byTitle = new Map<string, { artists: Set<string>; track: DeckTrack; played: boolean }[]>();
+  const deck: { track: DeckTrack; played: boolean }[] = [];
   for (const r of rows) {
     const playlistIds = r.playlists.map((p) => p.playlistId);
     const { title, artists } = songParts(r.title, r.artist);
@@ -106,6 +109,7 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
     const seen = title ? same.find((x) => artists.some((a) => x.artists.has(a))) : undefined;
     if (seen) {
       seen.track.playlistIds = [...new Set([...seen.track.playlistIds, ...playlistIds])];
+      seen.played ||= played.has(r.spotifyId);
       continue;
     }
     const track = {
@@ -117,11 +121,12 @@ export async function getPlayableTracks(playlistIds: string[]): Promise<DeckTrac
       coverUrl: r.coverUrl,
       playlistIds,
     };
-    same.push({ artists: new Set(artists), track });
+    const entry = { artists: new Set(artists), track, played: played.has(r.spotifyId) };
+    same.push(entry);
     byTitle.set(title, same);
-    deck.push(track);
+    deck.push(entry);
   }
-  return deck;
+  return deck.filter((e) => !e.played).map((e) => e.track);
 }
 
 /** Título sin "(…)", "[…]", " - Remastered…" ni "feat. …" y la lista de artistas; todo sin acentos ni signos. */

@@ -133,8 +133,9 @@ test("bono: cuenta atrás de bonusDecisionSeconds; al vencer pasa solo y una dec
   assert.equal(m.currentTurn?.bonusAttempted, false);
 });
 
-test("skip: resta puntos, cambia canción, máximo 1 por turno, solo el equipo activo", () => {
+test("skip: gasta ficha, cambia canción, máximo 1 por turno, solo el equipo activo", () => {
   let m = started([track("b", 1970), track("a", 1960)], track("song", 1995));
+  m.teams[0]!.skips = 2;
   const other = apply(m, { type: "USE_SKIP", teamId: "B" }, new Date());
   assert.equal(other.ok || other.code, "NOT_YOUR_TURN");
   m = must(m, { type: "EMBED_CLOSED" });
@@ -142,13 +143,14 @@ test("skip: resta puntos, cambia canción, máximo 1 por turno, solo el equipo a
   assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
   assert.equal(m.currentTurn?.timerEndsAt, null);
   assert.equal(m.currentTurn?.track?.spotifyId, "a");
-  assert.equal(m.teams[0]!.score, -75);
+  assert.deepEqual([m.teams[0]!.skips, m.teams[0]!.score], [1, 0]);
   const again = apply(m, { type: "USE_SKIP", teamId: "A" }, new Date());
   assert.equal(again.ok || again.code, "SKIP_USED");
 });
 
 test("skip con mazo vacío falla sin cobrar", () => {
   const m = started([], track("song", 1995));
+  m.teams[0]!.skips = 1;
   const r = apply(m, { type: "USE_SKIP", teamId: "A" }, new Date());
   assert.equal(r.ok || r.code, "DECK_EMPTY");
 });
@@ -403,8 +405,10 @@ test("robar cuesta 1 ficha de skip (no puntos); NO_SKIPS sin fichas", () => {
   assert.equal(m.teams[1]!.score, -25); // solo pointsStealFail
 });
 
-test("skip con ficha cuenta en skipsUsed; sin ficha penaliza y no cuenta", () => {
+test("skip con ficha cuenta en skipsUsed; sin ficha no se puede (NO_SKIPS, sin cobrar puntos)", () => {
   let m = started([track("a", 2001), track("b", 2002), track("c", 2003)], track("song", 1995));
+  const broke = apply(m, { type: "USE_SKIP", teamId: "A" }, new Date());
+  assert.equal(broke.ok || broke.code, "NO_SKIPS");
   m.teams[0]!.skips = 1;
   m = must(m, { type: "USE_SKIP", teamId: "A" });
   assert.deepEqual([m.teams[0]!.skips, m.teams[0]!.skipsUsed, m.teams[0]!.score], [0, 1, 0]);
@@ -638,10 +642,11 @@ test("Trivia: fallar (NO, timer, colocación) cuesta pointsTriviaFail y abre rob
 
 test("Trivia: el skip conserva el turno del que pulsó", () => {
   let m = must(trivia(), { type: "BUZZ", teamId: "B" });
+  m.teams[1]!.skips = 1;
   m = must(m, { type: "USE_SKIP", teamId: "B" });
   assert.equal(m.status, "TURN_AUDIO_PLAYBACK");
   assert.equal(m.currentTurn?.activeTeamIndex, 1);
-  assert.equal(m.teams[1]!.score, -75);
+  assert.equal(m.teams[1]!.score, 0);
   assert.equal(m.currentTurn?.track?.spotifyId, "next");
   assert.equal((apply(m, { type: "BUZZ", teamId: "A" }, new Date()) as { code: string }).code, "INVALID_STATE");
   m = must(m, { type: "EMBED_CLOSED" });
@@ -776,4 +781,22 @@ test("nombres: se quitan caracteres invisibles/de control y espacios repetidos a
   assert.equal(ok.success && ok.data.teamName, "Equipo 1");
   assert.equal(parse("\u200B\u2060 ").success, false);
   assert.equal(parse("x".repeat(41)).success, false);
+});
+
+test("UPDATE_PLAYLISTS: en partida cambia jugadores y rearma el mazo sin las ya jugadas; nunca en LOBBY ni vacío", () => {
+  const m = started([track("old", 1980)], track("song", 1995));
+  const players = [{ playerId: "p", name: "Ana", playlistIds: ["pl2"] }];
+  const deck = ["song", "initA", "new1", "new2"].map((id) => ({ ...track(id, 2000), ownerTeamIds: ["A"] }));
+  const r = must(m, { type: "UPDATE_PLAYLISTS", teamId: "A", players, deck });
+  assert.deepEqual(r.deck.remaining.map((d) => d.spotifyId), ["new1", "new2"]);
+  assert.deepEqual(r.teams[0]!.players, players);
+  assert.equal(r.currentTurn?.track?.spotifyId, "song"); // la canción del turno no cambia
+  const empty = apply(m, { type: "UPDATE_PLAYLISTS", teamId: "A", players: [], deck: deck.slice(0, 2) }, new Date());
+  assert.equal(empty.ok || empty.code, "NOT_ENOUGH_TRACKS");
+  const own = structuredClone(m);
+  own.settings.deckMode = "OWN";
+  const starve = apply(own, { type: "UPDATE_PLAYLISTS", teamId: "B", players: [], deck }, new Date());
+  assert.equal(starve.ok || starve.code, "NOT_ENOUGH_TRACKS"); // B se queda sin canciones propias
+  const inLobby = apply(lobby(), { type: "UPDATE_PLAYLISTS", teamId: "A", players, deck }, new Date());
+  assert.equal(inLobby.ok || inLobby.code, "INVALID_STATE");
 });

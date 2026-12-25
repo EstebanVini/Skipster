@@ -73,7 +73,6 @@ class TeamGameScreen extends StatelessWidget {
         isMine &&
         (s.status == MatchStatus.turnAudioPlayback ||
             s.status == MatchStatus.turnGuessingTimer);
-    final penalty = s.settings.pointsSkipPenalty.abs();
     final skips = _teamById(s, s.myTeamId)?.skips ?? 0;
 
     final stealer = _teamById(s, turn?.stealerTeamId);
@@ -268,15 +267,18 @@ class TeamGameScreen extends StatelessWidget {
               key: _guideSkip,
               child: GameButton(
                 key: const Key('skip'),
+                // Solo con fichas: el skip ya no se paga con puntos.
                 label: turn.skipUsed
                     ? 'Skip usado'
                     : skips > 0
                     ? 'Skip (usa 1 ficha)'
-                    : 'Skip −$penalty pts (sin fichas)',
+                    : 'Skip (sin fichas)',
                 icon: Icons.skip_next,
                 color: Brand.punkMagenta,
-                wiggle: true,
-                onPressed: turn.skipUsed ? null : () => send('team:use_skip'),
+                wiggle: skips > 0 && !turn.skipUsed,
+                onPressed: turn.skipUsed || skips < 1
+                    ? null
+                    : () => send('team:use_skip'),
               ),
             ),
           ],
@@ -333,7 +335,7 @@ class TeamGameScreen extends StatelessWidget {
       MatchStatus.turnAudioPlayback when isMine => const GuideStep(
         'audio-mine',
         '¡Es tu turno! Escucha la canción que reproduce el host. Si no la conoces, toca Skip: '
-            'gasta una ficha de skip (o puntos si no tienes).',
+            'gasta una ficha de skip (sin fichas no se puede saltar).',
         target: _guideSkip,
       ),
       MatchStatus.turnAudioPlayback => const GuideStep(

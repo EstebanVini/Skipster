@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skipster_app/core/providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skipster_app/features/host/host_game_screen.dart';
 import 'package:skipster_app/features/team/game_over_screen.dart';
@@ -9,6 +11,15 @@ import 'package:skipster_app/models/models.dart';
 import 'package:skipster_app/shared/widgets/game_widgets.dart';
 
 import 'fixtures.dart';
+
+/// Embed falso: tocarlo simula que la canción terminó.
+Widget _embed(String id, VoidCallback onEnded) =>
+    TextButton(onPressed: onEnded, child: Text('EMBED $id'));
+
+/// t1 con una ficha de skip.
+Map<String, Object?> _teamsWithSkip() => {
+  'teams': [team(skips: 1), team(id: 't2', ready: false)],
+};
 
 /// Estado con turno de t1 (activo). `me` decide quién ve la pantalla de equipo.
 Map<String, Object?> _json(
@@ -91,7 +102,7 @@ Future<List<String>> _pumpHost(
           ),
           send: (e, [d = const {}]) async => sent.add('$e ${jsonEncode(d)}'),
           onExit: () {},
-          embedBuilder: (id) => Text('EMBED $id'),
+          embedBuilder: _embed,
         ),
       ),
     ),
@@ -297,7 +308,7 @@ void main() {
                   send: (e, [d = const {}]) async =>
                       sent.add('$e ${jsonEncode(d)}'),
                   onExit: () {},
-                  embedBuilder: (id) => Text('EMBED $id'),
+                  embedBuilder: _embed,
                 ),
               ),
             ),
@@ -306,12 +317,12 @@ void main() {
       expect(find.text('Ronda trivia: ¡el primero en pulsar!'), findsOneWidget);
       await tester.tap(find.text('Reproducir canción'));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byKey(const Key('close-embed')), findsOneWidget);
+      expect(find.text('EMBED abc'), findsOneWidget);
       await pump('TURN_GUESSING_TIMER', {'activeTeamId': 't2'});
       for (var k = 0; k < 4; k++) {
         await tester.pump(const Duration(milliseconds: 400));
       }
-      expect(find.byKey(const Key('close-embed')), findsNothing);
+      expect(find.text('EMBED abc'), findsNothing);
       expect(sent, isEmpty);
     });
 
@@ -343,13 +354,28 @@ void main() {
   });
 
   group('equipo activo', () {
-    testWidgets('AUDIO_PLAYBACK: Skip con penalización (−75 pts); sin slots', (
+    testWidgets(
+      'AUDIO_PLAYBACK: sin fichas no hay Skip (no se paga con puntos); sin slots',
+      (tester) async {
+        final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
+        expect(find.text('Es tu turno'), findsOneWidget);
+        expect(_enabled(tester, 'Skip (sin fichas)'), isFalse);
+        expect(find.text('Antes'), findsNothing);
+        await tester.tap(find.byKey(const Key('skip')));
+        await tester.pump();
+        expect(sent, isEmpty);
+      },
+    );
+
+    testWidgets('AUDIO_PLAYBACK: con ficha el Skip emite team:use_skip', (
       tester,
     ) async {
-      final sent = await _pumpTeam(tester, 'TURN_AUDIO_PLAYBACK');
-      expect(find.text('Es tu turno'), findsOneWidget);
-      expect(_enabled(tester, 'Skip −75 pts (sin fichas)'), isTrue);
-      expect(find.text('Antes'), findsNothing);
+      final sent = await _pumpTeam(
+        tester,
+        'TURN_AUDIO_PLAYBACK',
+        extra: _teamsWithSkip(),
+      );
+      expect(_enabled(tester, 'Skip (usa 1 ficha)'), isTrue);
       await tester.tap(find.byKey(const Key('skip')));
       await tester.pump();
       expect(sent, ['team:use_skip {}']);
@@ -647,10 +673,111 @@ void main() {
         // El vinilo gira sin parar en este estado: no se puede usar pumpAndSettle.
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('EMBED abc'), findsOneWidget);
+        // Sin botón hasta que termina la canción.
+        expect(find.byKey(const Key('close-embed')), findsNothing);
+        await tester.tap(find.text('EMBED abc'));
+        await tester.pump();
         expect(sent, isEmpty);
+        expect(find.text('Iniciar cuenta regresiva'), findsOneWidget);
         await tester.tap(find.byKey(const Key('close-embed')));
         await tester.pump(const Duration(seconds: 1));
         expect(sent, ['host:embed_closed {}']);
+      },
+    );
+
+    testWidgets(
+      'Playlists en partida: quitar una emite host:update_team con el equipo',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(800, 2400);
+        addTearDown(tester.view.reset);
+        final sent = <String>[];
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playlistSummaryProvider.overrideWith(
+                (ref, id) => const PlaylistSummary(
+                  id: 'x',
+                  name: 'Mix',
+                  owner: null,
+                  totalTracks: 10,
+                  playableTracks: 8,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: HostGameScreen(
+                  state: HostState.fromJson(
+                    _json('host', 'TURN_GUESSING_TIMER', track: track()),
+                  ),
+                  send: (e, [d = const {}]) async =>
+                      sent.add('$e ${jsonEncode(d)}'),
+                  onExit: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('edit-playlists')));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Canciones en la cola: 40'), findsOneWidget);
+        await tester.tap(find.byTooltip('Quitar playlist').first);
+        await tester.pump();
+        expect(sent, [
+          'host:update_team {"teamId":"t1","players":[{"name":"Ana","playlistIds":[]}]}',
+        ]);
+      },
+    );
+
+    testWidgets(
+      'AUDIO_PLAYBACK: si el embed no avisa, el botón sale a los 60 s',
+      (tester) async {
+        await _pumpHost(tester, 'TURN_AUDIO_PLAYBACK');
+        await tester.tap(find.text('Reproducir canción'));
+        await tester.pump(); // abre el modal (arranca el respaldo)
+        await tester.pump(const Duration(seconds: 59));
+        expect(find.byKey(const Key('close-embed')), findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byKey(const Key('close-embed')), findsOneWidget);
+        expect(find.textContaining('No detectamos el final'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AUDIO_PLAYBACK: un Skip con el modal abierto lo cierra sin arrancar el timer',
+      (tester) async {
+        final sent = <String>[];
+        Future<void> pump(String id) => tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: HostGameScreen(
+                state: HostState.fromJson(
+                  _json(
+                    'host',
+                    'TURN_AUDIO_PLAYBACK',
+                    track: {...track(), 'spotifyId': id},
+                  ),
+                ),
+                send: (e, [d = const {}]) async =>
+                    sent.add('$e ${jsonEncode(d)}'),
+                onExit: () {},
+                embedBuilder: _embed,
+              ),
+            ),
+          ),
+        );
+        await pump('abc');
+        await tester.tap(find.text('Reproducir canción'));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('EMBED abc'), findsOneWidget);
+        await pump('xyz');
+        for (var k = 0; k < 4; k++) {
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        expect(find.text('EMBED abc'), findsNothing);
+        expect(find.text('Reproducir canción'), findsOneWidget);
+        expect(sent, isEmpty);
       },
     );
 
@@ -909,7 +1036,7 @@ void main() {
         final sent = await _pumpTeam(
           tester,
           'TURN_AUDIO_PLAYBACK',
-          extra: tour('SKP-0003'),
+          extra: {...tour('SKP-0003'), ..._teamsWithSkip()},
         );
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.textContaining('¡Es tu turno!'), findsOneWidget);

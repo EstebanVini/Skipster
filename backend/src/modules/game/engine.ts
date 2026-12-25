@@ -18,6 +18,8 @@ export type Action =
   | { type: "UPDATE_SETTINGS"; settings: Record<string, unknown> }
   | { type: "UPDATE_TEAM"; teamId: string; players: Player[] }
   | { type: "RENAME_TEAM"; teamId: string; name: string }
+  /** El host cambia las playlists de un equipo en plena partida; `deck` = mazo rearmado (barajado) con las nuevas. */
+  | { type: "UPDATE_PLAYLISTS"; teamId: string; players: Player[]; deck: DeckTrack[] }
   | { type: "TOGGLE_READY"; teamId: string; isReady: boolean }
   /** `deck` ya barajado por el llamador. */
   | { type: "START"; deck: DeckTrack[] }
@@ -299,6 +301,21 @@ function step(match: Match, action: Action, now: Date): Result {
       return { ok: true, match: m };
     }
 
+    case "UPDATE_PLAYLISTS": {
+      if (expect("LOBBY", "GAME_OVER")) return wrongState();
+      const t = team(action.teamId);
+      if (!t) return fail("TEAM_NOT_FOUND", "Equipo no encontrado");
+      // Las ya jugadas (incluida la del turno y las cartas iniciales) no vuelven a salir.
+      const remaining = action.deck.filter((d) => !m.deck.usedTrackIds.includes(d.spotifyId));
+      // Como en START: con OWN/INVERTED cada equipo necesita canciones propias (si no, la partida acabaría en su turno).
+      if (m.teams.some((x) => !remaining.some((d) => usableFor(m, d, x.teamId)))) {
+        return fail("NOT_ENOUGH_TRACKS", "Con esas playlists algún equipo se queda sin canciones por jugar");
+      }
+      t.players = action.players;
+      m.deck.remaining = remaining;
+      return { ok: true, match: m };
+    }
+
     case "RENAME_TEAM": {
       if (!expect("LOBBY")) return wrongState();
       const t = team(action.teamId);
@@ -377,13 +394,13 @@ function step(match: Match, action: Action, now: Date): Result {
       if (!expect("TURN_AUDIO_PLAYBACK", "TURN_GUESSING_TIMER") || !turn || !activeTeam) return wrongState();
       if (activeTeam.teamId !== action.teamId) return notYourTurn();
       if (turn.skipUsed) return fail("SKIP_USED", "Ya usaste el Skip en este turno");
+      // Solo con fichas: ya no se puede pagar el skip con puntos.
+      if (activeTeam.skips < 1) return fail("NO_SKIPS", "Necesitas una ficha de Skip");
       const next = draw(m, turn.activeTeamIndex);
       if (!next) return fail("DECK_EMPTY", "No quedan canciones para saltar");
-      // Con ficha es gratis; sin ficha se paga la penalización. En Trivia el turno se conserva.
-      if (activeTeam.skips > 0) {
-        activeTeam.skips--;
-        activeTeam.skipsUsed++;
-      } else activeTeam.score += m.settings.pointsSkipPenalty;
+      // En Trivia el turno se conserva.
+      activeTeam.skips--;
+      activeTeam.skipsUsed++;
       Object.assign(turn, { track: next, skipUsed: true, selectedSlotIndex: null, timerEndsAt: null });
       m.status = "TURN_AUDIO_PLAYBACK";
       return { ok: true, match: m };

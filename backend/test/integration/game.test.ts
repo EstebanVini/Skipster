@@ -143,6 +143,18 @@ test("Socket.IO: partida completa 1 host + 2 equipos sin fugas", async () => {
 
   // Solo el equipo activo puede actuar.
   assert.equal((await ack(idle.s, "team:use_skip", { roomCode })).code, "NOT_YOUR_TURN");
+  // Sin fichas no hay skip (ya no se paga con puntos).
+  assert.equal((await ack(active.s, "team:use_skip", { roomCode })).code, "NO_SKIPS");
+
+  // Playlists en plena partida: solo el host; el mazo se rearma sin las ya jugadas y nunca queda vacío.
+  const remaining = h.deckRemaining;
+  const none = { roomCode, teamId: red.teamId, players: [] };
+  assert.equal((await ack(red.s, "host:update_team", none)).code, "FORBIDDEN");
+  assert.equal((await ack(host, "host:update_team", none)).ok, true);
+  h = await hostState.until((v) => v.teams.find((t) => t.teamId === red.teamId)!.players.length === 0);
+  assert.equal(h.deckRemaining, remaining); // Azul aporta la misma playlist
+  assert.equal((await ack(host, "host:update_team", { ...none, teamId: blue.teamId })).code, "NOT_ENOUGH_TRACKS");
+  assert.equal((await ack(host, "host:update_team", { ...none, players: [{ name: "Ana", playlistIds: [PLAYLIST] }] })).ok, true);
 
   await ack(host, "host:embed_closed", { roomCode });
   h = await hostState.until((v) => v.status === "TURN_GUESSING_TIMER");

@@ -1,3 +1,4 @@
+import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/widgets.dart';
@@ -14,10 +15,14 @@ class SpotifyEmbedPlayer extends StatefulWidget {
     super.key,
     required this.spotifyId,
     this.height = 152,
+    this.onEnded,
   });
 
   final String spotifyId;
   final double height;
+
+  /// Se llama una vez cuando la canción llega al final (mensajes `playback_update` del embed).
+  final VoidCallback? onEnded;
 
   @override
   State<SpotifyEmbedPlayer> createState() => _SpotifyEmbedPlayerState();
@@ -26,6 +31,18 @@ class SpotifyEmbedPlayer extends StatefulWidget {
 class _SpotifyEmbedPlayerState extends State<SpotifyEmbedPlayer> {
   web.HTMLIFrameElement? _frame;
   String? _viewType;
+  bool _ended = false;
+  late final JSFunction _listener = _onMessage.toJS;
+
+  void _onMessage(web.MessageEvent e) {
+    if (_ended || e.origin != spotifyEmbedOrigin) return;
+    // Solo el iframe de esta instancia.
+    final mine = (e.source as JSAny?).strictEquals(_frame?.contentWindow);
+    if (!mine.toDart) return;
+    if (!isPlaybackEnd(e.data.dartify())) return;
+    _ended = true;
+    widget.onEnded?.call();
+  }
 
   @override
   void initState() {
@@ -43,6 +60,7 @@ class _SpotifyEmbedPlayerState extends State<SpotifyEmbedPlayer> {
     ui_web.platformViewRegistry.registerViewFactory(viewType, (int _) => frame);
     _frame = frame;
     _viewType = viewType;
+    web.window.addEventListener('message', _listener);
   }
 
   @override
@@ -50,13 +68,16 @@ class _SpotifyEmbedPlayerState extends State<SpotifyEmbedPlayer> {
     super.didUpdateWidget(old);
     // Skip con el modal abierto: misma instancia, otra canción.
     final uri = spotifyEmbedUri(widget.spotifyId);
-    if (old.spotifyId != widget.spotifyId && uri != null) {
-      _frame?.src = uri.toString();
+    if (old.spotifyId != widget.spotifyId) {
+      _ended = false;
+      // Id no reproducible: corta la anterior.
+      _frame?.src = uri?.toString() ?? 'about:blank';
     }
   }
 
   @override
   void dispose() {
+    web.window.removeEventListener('message', _listener);
     _frame
       ?..src = 'about:blank'
       ..remove();

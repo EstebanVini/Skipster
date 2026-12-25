@@ -69,42 +69,6 @@ class _TeamLobbyBody extends ConsumerWidget {
     }
     final service = ref.watch(socketServiceProvider(roomKey));
     final theme = Theme.of(context);
-    final players = [
-      for (final p in me.players) (name: p.name, playlistIds: p.playlistIds),
-    ];
-
-    // Se reconstruye desde el último estado al enviar: un import lento (hasta 60 s)
-    // no debe revivir jugadores o playlists borrados mientras tanto.
-    Future<void> mutate(
-      List<_PlayerDraft> Function(List<_PlayerDraft> current) f,
-    ) {
-      final latest = switch (ref.read(roomStateProvider(roomKey)).value) {
-        TeamState(:final me?) => [
-          for (final p in me.players)
-            (name: p.name, playlistIds: p.playlistIds),
-        ],
-        _ => players,
-      };
-      return service.send('lobby:update_team', {
-        'players': [
-          for (final p in f(latest))
-            {'name': p.name, 'playlistIds': p.playlistIds},
-        ],
-      });
-    }
-
-    List<_PlayerDraft> editPlayer(
-      List<_PlayerDraft> all,
-      String name,
-      List<String> Function(List<String> ids) edit,
-    ) => [
-      for (final p in all)
-        if (p.name == name)
-          (name: p.name, playlistIds: edit(p.playlistIds))
-        else
-          p,
-    ];
-
     return ResponsiveBody(
       children: [
         Row(
@@ -123,136 +87,24 @@ class _TeamLobbyBody extends ConsumerWidget {
             NeonReadyBadge(ready: me.isReady, pendingLabel: 'Preparando'),
           ],
         ),
-        const SizedBox(height: 8),
-        const SizedBox(height: 4),
-        Text('Jugadores', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 8),
-        if (players.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'Agrega a cada integrante y pega el link de su playlist pública de Spotify.',
-            ),
-          ),
-        for (var i = 0; i < players.length; i++)
-          FxEnter(
-            key: ValueKey('enter-${me.players[i].playerId}'),
-            index: i,
-            dx: i.isEven ? -0.1 : 0.1,
-            child: _PlayerCard(
-              key: ValueKey(me.players[i].playerId),
-              player: players[i],
-              onRename: (name) => mutate((all) {
-                final old = players[i].name;
-                if (name == old) return all;
-                if (all.any((p) => p.name != old && _sameName(p.name, name))) {
-                  throw const AppException(
-                    'NAME_TAKEN',
-                    'Ya hay un jugador con ese nombre',
-                  );
-                }
-                return [
-                  for (final p in all)
-                    if (p.name == old)
-                      (name: name, playlistIds: p.playlistIds)
-                    else
-                      p,
-                ];
-              }),
-              onRemovePlayer: () => guarded(
-                context,
-                () => mutate(
-                  (all) => [
-                    for (final p in all)
-                      if (p.name != players[i].name) p,
-                  ],
-                ),
-              ),
-              onRemovePlaylist: (id) => guarded(
-                context,
-                () => mutate(
-                  (all) => editPlayer(
-                    all,
-                    players[i].name,
-                    (ids) => [
-                      for (final p in ids)
-                        if (p != id) p,
-                    ],
-                  ),
-                ),
-              ),
-              onAddPlaylist: (id) => mutate(
-                (all) => editPlayer(
-                  all,
-                  players[i].name,
-                  (ids) => ids.contains(id) ? ids : [...ids, id],
-                ),
-              ),
-            ),
-          ),
-        _AddPlayerRow(
-          onAdd: (url) async {
-            final summary = await ref
-                .read(apiClientProvider)
-                .importPlaylist(url);
-            if (summary.totalTracks == 0) {
-              throw AppException(
-                'EMPTY_PLAYLIST',
-                '"${summary.name}" no tiene canciones',
-              );
-            }
-            await mutate((all) {
-              if (all.any((p) => p.playlistIds.contains(summary.id))) {
-                throw const AppException(
-                  'DUPLICATE_PLAYLIST',
-                  'Esa playlist ya está agregada',
-                );
-              }
-              // ponytail: nombre = owner de Spotify; si choca se numera. Luego es editable.
-              final owner = summary.owner?.trim() ?? '';
-              final base = (owner.isEmpty ? 'Jugador ${all.length + 1}' : owner)
-                  .characters
-                  .take(40)
-                  .toString();
-              var name = base;
-              for (var n = 2; all.any((p) => _sameName(p.name, name)); n++) {
-                final suffix = ' $n';
-                // El servidor limita el nombre a 40 caracteres.
-                name = '${base.characters.take(40 - suffix.length)}$suffix';
-              }
-              return [
-                ...all,
-                (name: name, playlistIds: [summary.id]),
-              ];
-            });
+        const SizedBox(height: 12),
+        TeamPlayersEditor(
+          players: me.players,
+          // Se reconstruye desde el último estado al enviar: un import lento (hasta 60 s)
+          // no debe revivir jugadores o playlists borrados mientras tanto.
+          latest: () => switch (ref.read(roomStateProvider(roomKey)).value) {
+            TeamState(:final me?) => me.players,
+            _ => me.players,
           },
-        ),
-        const SizedBox(height: 8),
-        _PlayerSearch(
-          onPick: (p) => mutate((all) {
-            if (all.any((x) => _sameName(x.name, p.name))) {
-              throw const AppException(
-                'NAME_TAKEN',
-                'Ese jugador ya está en tu equipo',
-              );
-            }
-            return [
-              ...all,
-              (
-                name: p.name.characters.take(40).toString(),
-                playlistIds: [
-                  for (final l in p.playlists.take(10)) l.id,
-                ], // el servidor admite máx. 10 por jugador
-              ),
-            ];
-          }),
+          send: (players) =>
+              service.send('lobby:update_team', {'players': players}),
         ),
         const SizedBox(height: 16),
         NeonButton(
           icon: me.isReady ? Icons.undo : Icons.check,
           label: me.isReady ? 'Quitar "Listo"' : 'Estoy listo',
           color: me.isReady ? Brand.punkMagenta : Brand.neonYellow,
-          pulse: !me.isReady && players.isNotEmpty,
+          pulse: !me.isReady && me.players.isNotEmpty,
           chevrons: !me.isReady,
           onPressed: () =>
               service.send('lobby:toggle_ready', {'isReady': !me.isReady}),
@@ -292,6 +144,184 @@ class _TeamLobbyBody extends ConsumerWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Jugadores y playlists de un equipo, en el formato de `lobby:update_team` / `host:update_team`.
+/// Lo usan el lobby del equipo y la consola del host (playlists en plena partida).
+class TeamPlayersEditor extends StatelessWidget {
+  const TeamPlayersEditor({
+    super.key,
+    required this.players,
+    required this.latest,
+    required this.send,
+  });
+
+  final List<PlayerInfo> players;
+
+  /// Jugadores según el último estado del servidor (se lee al enviar).
+  final List<PlayerInfo> Function() latest;
+  final Future<void> Function(List<Map<String, Object>> players) send;
+
+  @override
+  Widget build(BuildContext context) {
+    final drafts = [
+      for (final p in players) (name: p.name, playlistIds: p.playlistIds),
+    ];
+
+    Future<void> mutate(
+      List<_PlayerDraft> Function(List<_PlayerDraft> current) f,
+    ) => send([
+      for (final p in f([
+        for (final p in latest()) (name: p.name, playlistIds: p.playlistIds),
+      ]))
+        {'name': p.name, 'playlistIds': p.playlistIds},
+    ]);
+
+    List<_PlayerDraft> editPlayer(
+      List<_PlayerDraft> all,
+      String name,
+      List<String> Function(List<String> ids) edit,
+    ) => [
+      for (final p in all)
+        if (p.name == name)
+          (name: p.name, playlistIds: edit(p.playlistIds))
+        else
+          p,
+    ];
+
+    return Consumer(
+      builder: (context, ref, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Jugadores', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (players.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Agrega a cada integrante y pega el link de su playlist pública de Spotify.',
+              ),
+            ),
+          for (var i = 0; i < drafts.length; i++)
+            FxEnter(
+              key: ValueKey('enter-${players[i].playerId}'),
+              index: i,
+              dx: i.isEven ? -0.1 : 0.1,
+              child: _PlayerCard(
+                key: ValueKey(players[i].playerId),
+                player: drafts[i],
+                onRename: (name) => mutate((all) {
+                  final old = drafts[i].name;
+                  if (name == old) return all;
+                  if (all.any(
+                    (p) => p.name != old && _sameName(p.name, name),
+                  )) {
+                    throw const AppException(
+                      'NAME_TAKEN',
+                      'Ya hay un jugador con ese nombre',
+                    );
+                  }
+                  return [
+                    for (final p in all)
+                      if (p.name == old)
+                        (name: name, playlistIds: p.playlistIds)
+                      else
+                        p,
+                  ];
+                }),
+                onRemovePlayer: () => guarded(
+                  context,
+                  () => mutate(
+                    (all) => [
+                      for (final p in all)
+                        if (p.name != drafts[i].name) p,
+                    ],
+                  ),
+                ),
+                onRemovePlaylist: (id) => guarded(
+                  context,
+                  () => mutate(
+                    (all) => editPlayer(
+                      all,
+                      drafts[i].name,
+                      (ids) => [
+                        for (final p in ids)
+                          if (p != id) p,
+                      ],
+                    ),
+                  ),
+                ),
+                onAddPlaylist: (id) => mutate(
+                  (all) => editPlayer(
+                    all,
+                    drafts[i].name,
+                    (ids) => ids.contains(id) ? ids : [...ids, id],
+                  ),
+                ),
+              ),
+            ),
+          _AddPlayerRow(
+            onAdd: (url) async {
+              final summary = await ref
+                  .read(apiClientProvider)
+                  .importPlaylist(url);
+              if (summary.totalTracks == 0) {
+                throw AppException(
+                  'EMPTY_PLAYLIST',
+                  '"${summary.name}" no tiene canciones',
+                );
+              }
+              await mutate((all) {
+                if (all.any((p) => p.playlistIds.contains(summary.id))) {
+                  throw const AppException(
+                    'DUPLICATE_PLAYLIST',
+                    'Esa playlist ya está agregada',
+                  );
+                }
+                // ponytail: nombre = owner de Spotify; si choca se numera. Luego es editable.
+                final owner = summary.owner?.trim() ?? '';
+                final base =
+                    (owner.isEmpty ? 'Jugador ${all.length + 1}' : owner)
+                        .characters
+                        .take(40)
+                        .toString();
+                var name = base;
+                for (var n = 2; all.any((p) => _sameName(p.name, name)); n++) {
+                  final suffix = ' $n';
+                  // El servidor limita el nombre a 40 caracteres.
+                  name = '${base.characters.take(40 - suffix.length)}$suffix';
+                }
+                return [
+                  ...all,
+                  (name: name, playlistIds: [summary.id]),
+                ];
+              });
+            },
+          ),
+          const SizedBox(height: 8),
+          _PlayerSearch(
+            onPick: (p) => mutate((all) {
+              if (all.any((x) => _sameName(x.name, p.name))) {
+                throw const AppException(
+                  'NAME_TAKEN',
+                  'Ese jugador ya está en tu equipo',
+                );
+              }
+              return [
+                ...all,
+                (
+                  name: p.name.characters.take(40).toString(),
+                  playlistIds: [
+                    for (final l in p.playlists.take(10)) l.id,
+                  ], // el servidor admite máx. 10 por jugador
+                ),
+              ];
+            }),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -29,13 +29,17 @@ Map<String, Object?> card({String id = 'abc', int year = 1999}) => {
   'coverUrl': null,
 };
 
-Map<String, Object?> team({String id = 't1', bool ready = true}) => {
+Map<String, Object?> team({
+  String id = 't1',
+  bool ready = true,
+  int skips = 0,
+}) => {
   'teamId': id,
   'name': 'Team $id',
   'connected': true,
   'isReady': ready,
   'score': 0,
-  'skips': 0,
+  'skips': skips,
   'skipsUsed': 0,
   'players': [
     {
